@@ -117,7 +117,7 @@ class PublicSafetyTest(SiteCase):
         self.assertEqual(chats, [303] * 19 + [429])
         self.assertEqual(len(self.rows("SELECT id FROM messages WHERE sender_id=1")), 20)
 
-    def test_ask_is_limited_for_guests_and_whole_site(self) -> None:
+    def test_ask_is_limited_for_guests(self) -> None:
         reply = {"answer": "好", "sources": [], "mode": "off"}
         with mock.patch.object(main, "answer_question", return_value=reply) as asked:
             ask = lambda ip: self.client(ip).post("/api/ask", json={"question": "南瓜是哪个季节的"})
@@ -125,9 +125,7 @@ class PublicSafetyTest(SiteCase):
             stream = self.client().post("/api/ask/stream", json={"question": "南瓜是哪个季节的"})
             self.assertEqual(stream.status_code, 429)
             self.assertIn("提问太频繁", stream.json()["detail"])
-            with mock.patch.dict(os.environ, {"ASK_DAILY_LIMIT": "6"}):
-                self.assertEqual([ask(f"198.51.100.{n}").status_code for n in range(2)], [200, 429])
-            self.assertEqual(asked.call_count, 6)
+            self.assertEqual(asked.call_count, 5)
 
     def test_parallel_requests_cannot_slip_through(self) -> None:
         def one(_n: int) -> bool:

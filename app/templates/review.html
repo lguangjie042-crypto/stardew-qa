@@ -4,7 +4,10 @@
 <section class="card">
   <div class="row">
     <h1>审核和举报</h1>
-    <a class="btn" href="/admin">管理账号</a>
+    <div class="actions">
+      <a class="btn" href="/admin/feedback">小谷的评价</a>
+      <a class="btn" href="/admin">管理账号</a>
+    </div>
   </div>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
@@ -23,6 +26,10 @@
     <blockquote class="quoted">{{ item.body }}</blockquote>
     <form method="post" action="/admin/pending/{{ item.kind }}/{{ item.id }}" class="actions">
       <button class="btn gold" type="submit" name="act" value="pass">公开</button>
+      <select name="reason" aria-label="删除原因，会告诉作者">
+        <option value="">删除原因（会告诉作者）</option>
+        {% for reason in REPORT_REASONS %}<option>{{ reason }}</option>{% endfor %}
+      </select>
       <button class="btn" type="submit" name="act" value="reject" onclick="return confirm('删除这条内容？删除后不能恢复。');">删除</button>
       <a href="/forum/{{ item.post_id }}">查看原帖</a>
     </form>

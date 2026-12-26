@@ -78,4 +78,21 @@
     {% endfor %}
   </ul>
 </section>
+{% if not is_admin %}
+<section class="card" id="close">
+  <h2>注销账号</h2>
+  <p class="muted">注销后不能恢复，这个账号再也登录不了。</p>
+  <ul class="muted">
+    <li>会删除：用户名、头像、密码、安全口令、{% if mail_on() %}邮箱、{% endif %}点赞、收藏、拉黑名单和收到的通知。</li>
+    <li>会留下：帖子、评论和私信，名字改成「已注销用户」加序号。不想留下的帖子和评论，请先自己删掉。</li>
+  </ul>
+  <details>
+    <summary>我要注销</summary>
+    <form method="post" action="/me/close" class="stack" onsubmit="return confirm('确定注销账号？注销后不能恢复。');">
+      <label>当前密码 <input type="password" name="password" required></label>
+      <button class="btn" type="submit">注销账号</button>
+    </form>
+  </details>
+</section>
+{% endif %}
 {% endblock %}

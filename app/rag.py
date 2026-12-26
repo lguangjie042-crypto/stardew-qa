@@ -697,7 +697,7 @@ _COMMON_TITLES = {
     "金币", "动物", "怪物", "水果", "蔬菜", "果树", "垃圾", "工具", "武器", "家具", "农场", "孩子",
     "合作", "目录", "完美", "售卖", "居民", "控制", "符号", "宝箱", "种子",
     "婚姻", "成就", "友谊", "任务", "节日", "天气", "季节", "技能", "能量", "生命值", "钓鱼", "采矿",
-    "战斗", "耕种", "采集", "烹饪", "打造", "收集品", "物品栏", "玩家角色", "作物", "农作物", "食物",
+    "沙漠", "战斗", "耕种", "采集", "烹饪", "打造", "收集品", "物品栏", "玩家角色", "作物", "农作物", "食物",
 }
 _CALC_ASKED = re.compile(r"一共|总共|合计|总和|相加|加上|相差|差多少|差价|[买卖]\d+|\d+[个份颗包棵条]")
 _COUNT_ASKED = re.compile(r"多少[种个位名]|有几[种个位]|几种")
@@ -738,21 +738,31 @@ def _wiki_names() -> list[str]:
     return [row["name"] for row in rows if len(row["name"]) >= 2 and row["name"] not in _COMMON_TITLES]
 
 
-def sticks_to_source(answer: str, source: str, question: str = "") -> bool:
-    """只核对答案里的数字和专名是否出自资料，长短和措辞不作要求。"""
-    answer = (answer or "").strip()
+def unsupported(answer: str, source: str, question: str = "") -> list[str]:
+    """答案里有、资料里没有的数字和专名。"""
     source = source or ""
-    if not re.search(r"\w", answer):
-        return False
     known = source + "\n" + question
-    # 行首的「1. 」是列表序号，不是答案里的数据。
-    body = re.sub(r"(?m)^\s*\d+[.、)）]\s+", "", answer)
+    # 「1. 」「；2. 」是列表序号，不是答案里的数据。
+    body = re.sub(r"(?m)(^|[：:；;。，,\s])\d{1,2}[.、)）](?!\d)\s*", r"\1", answer or "")
     allowed = _numbers(known) | _calculable(question, body, source)
+    # 资料写「10×12 块土地」时，答 120 块也算有依据。
+    # 11.67 说成「约 12」不算编造。
+    allowed |= {float(round(value)) for value in allowed if value != int(value)}
+    allowed |= {float(left) * float(right) for left, right in re.findall(r"(\d+)\s*[×xX]\s*(\d+)", source)}
     if re.search(r"下午|晚上|傍晚", body):
         allowed |= {value - 12 for value in allowed if 13 <= value <= 24}
-    if not _numbers(body) <= allowed:
-        return False
-    return not any(name in body and name not in known for name in _wiki_names())
+    found = [f"{number:g}" for number in sorted(_numbers(body) - allowed)]
+    # 资料写了「草莓」，答案说「草莓种子」不算编造。
+    return found + [
+        name
+        for name in _wiki_names()
+        if name in body and name not in known and not (name.endswith("种子") and name[:-2] in known)
+    ]
+
+
+def sticks_to_source(answer: str, source: str, question: str = "") -> bool:
+    """只核对答案里的数字和专名是否出自资料，长短和措辞不作要求。"""
+    return bool(re.search(r"\w", answer or "")) and not unsupported(answer, source, question)
 
 
 def chat_supports_thinking() -> bool:

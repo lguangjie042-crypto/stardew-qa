@@ -25,6 +25,15 @@ class SticksToSourceTest(unittest.TestCase):
         self.assertFalse(sticks_to_source("可以找阿比盖尔买", _PUMPKIN, "南瓜在哪买"))
         self.assertFalse(sticks_to_source("", _PUMPKIN, "南瓜卖多少钱"))
 
+    def test_rounding_and_area_are_not_made_up(self) -> None:
+        self.assertTrue(sticks_to_source("每天约 12 金", "每日收益 ≈11.67金/天", "种什么赚钱"))
+        self.assertFalse(sticks_to_source("每天约 13 金", "每日收益 ≈11.67金/天", "种什么赚钱"))
+        self.assertTrue(sticks_to_source("一共 120 块地", "有 10×12 块土地", "温室能种多少"))
+
+    def test_seed_of_a_known_crop_and_list_numbers_are_kept(self) -> None:
+        self.assertTrue(sticks_to_source("种南瓜种子", _PUMPKIN, "南瓜怎么种"))
+        self.assertTrue(sticks_to_source("步骤：7. 秋季播种；8. 等 13 天", _PUMPKIN, "南瓜怎么种"))
+
     def test_number_format_does_not_matter(self) -> None:
         self.assertTrue(sticks_to_source("4000金", "建造成本：4,000", "鸡舍多少钱"))
         self.assertTrue(sticks_to_source("下午5点关门", "开放时间：09:00 - 17:00", "几点关门"))

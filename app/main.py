@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -23,6 +23,7 @@ from .auth import (
     avatar_emoji,
     change_password,
     change_username,
+    close_account,
     current_user,
     find_account,
     get_user_by_email,
@@ -40,7 +41,7 @@ from .auth import (
     user_handle,
 )
 from .db import connect, db_file, init_db
-from . import captcha, chat_model, email_codes, limits, mailer, moderation
+from . import answer_cache, captcha, chat_model, email_codes, limits, mailer, moderation
 from .limits import RateLimited
 from .moderation import Refused
 from .catalog import CATEGORY_ORDER, SECTIONS
@@ -63,8 +64,6 @@ from .wiki import (
 )
 
 APP_DIR = Path(__file__).resolve().parent
-NCM_DIR = Path.home() / "Desktop" / "ncm"
-_NCM_MEDIA = {".mp3", ".jpg", ".jpeg", ".png", ".webp", ".gif"}
 load_dotenv(APP_DIR.parent / ".env")
 templates = Jinja2Templates(directory=str(APP_DIR / "templates"))
 def mentionize(text: str) -> Markup:
@@ -85,6 +84,7 @@ templates.env.globals["captcha_token"] = captcha.new_token
 templates.env.globals["mail_on"] = mailer.enabled
 templates.env.globals["KIND_NAMES"] = moderation.KIND_NAMES
 templates.env.globals["MUTE_CHOICES"] = moderation.MUTE_CHOICES
+templates.env.globals["REPORT_REASONS"] = moderation.REPORT_REASONS
 
 
 def site_setting(name: str) -> str:
@@ -132,33 +132,6 @@ app.add_middleware(
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
 
 
-def _ncm_media_files() -> list[Path]:
-    if not NCM_DIR.is_dir():
-        return []
-    return [
-        path
-        for path in NCM_DIR.iterdir()
-        if path.is_file() and path.suffix.lower() in _NCM_MEDIA
-    ]
-
-
-def ncm_track_urls() -> list[str]:
-    tracks = [path for path in _ncm_media_files() if path.suffix.lower() == ".mp3"]
-    tracks.sort(key=lambda path: path.name.casefold())
-    return ["/ncm/" + quote(path.name) for path in tracks]
-
-
-@app.get("/ncm/{name}")
-def ncm_media(name: str):
-    if name != Path(name).name:
-        raise HTTPException(status_code=404)
-    root = NCM_DIR.resolve()
-    path = (root / name).resolve()
-    if path.parent != root or not path.is_file() or path.suffix.lower() not in _NCM_MEDIA:
-        raise HTTPException(status_code=404)
-    return FileResponse(path)
-
-
 @app.on_event("startup")
 def startup() -> None:
     init_db()
@@ -191,7 +164,6 @@ def ctx(request: Request, **extra):
         "muted": moderation.muted_text(user),
         "categories": CATEGORY_ORDER,
         "path": request.url.path,
-        "ncm_tracks": ncm_track_urls(),
     }
     data.update(extra)
     return data
@@ -279,7 +251,7 @@ def chat_peers(conn, user_id: int):
         """
         SELECT u.id, u.username, COALESCE(u.avatar, 'farmer') AS avatar
         FROM users u
-        WHERE u.id IN (
+        WHERE u.password_hash!='' AND u.id IN (
             SELECT CASE WHEN sender_id = ? THEN recipient_id ELSE sender_id END
             FROM messages
             WHERE sender_id = ? OR recipient_id = ?
@@ -358,6 +330,7 @@ def wiki_index(request: Request, q: str = "", cat: str = "", p: int = 1, sync: s
         "index.html",
         ctx(
             request,
+            ai_per_person=limits.ai_per_person(),
             sections=SECTIONS,
             pages=pages,
             q=q,
@@ -764,7 +737,7 @@ def remove_post(request: Request, post_id: int, next: str = Form("")):
             return JSONResponse({"ok": False}, status_code=401)
         return RedirectResponse(f"/me?next=/forum/{post_id}", status_code=303)
     conn = connect()
-    row = conn.execute("SELECT id, user_id FROM posts WHERE id=?", (post_id,)).fetchone()
+    row = conn.execute("SELECT id, user_id, title FROM posts WHERE id=?", (post_id,)).fetchone()
     if not row:
         conn.close()
         raise HTTPException(404, "帖子不存在")
@@ -773,6 +746,8 @@ def remove_post(request: Request, post_id: int, next: str = Form("")):
         if stay:
             return JSONResponse({"ok": False})
         return RedirectResponse(f"/forum/{post_id}", status_code=303)
+    if not owns(user, row["user_id"]):
+        moderation.tell(conn, row["user_id"], "管理员删除了你的帖子。", excerpt(row["title"], 40))
     delete_post(conn, post_id)
     conn.commit()
     conn.close()
@@ -791,7 +766,7 @@ def remove_comment(request: Request, post_id: int, comment_id: int):
         return RedirectResponse(f"/me?next=/forum/{post_id}", status_code=303)
     conn = connect()
     row = conn.execute(
-        "SELECT id, user_id FROM comments WHERE id=? AND post_id=?",
+        "SELECT id, user_id, body FROM comments WHERE id=? AND post_id=?",
         (comment_id, post_id),
     ).fetchone()
     if not row:
@@ -805,6 +780,8 @@ def remove_comment(request: Request, post_id: int, comment_id: int):
     if not delete_comment_tree(conn, post_id, comment_id):
         conn.close()
         raise HTTPException(404, "评论不存在")
+    if not owns(user, row["user_id"]):
+        moderation.tell(conn, row["user_id"], "管理员删除了你的评论。", excerpt(row["body"], 40))
     conn.commit()
     conn.close()
     if stay:
@@ -992,7 +969,7 @@ def admin_page(request: Request, error: str = "", notice: str = ""):
     accounts = conn.execute(
         """
         SELECT u.id, u.username, u.created_at, u.role,
-               COALESCE(u.disabled, 0) AS disabled, u.muted_until,
+               COALESCE(u.disabled, 0) AS disabled, u.muted_until, u.password_hash='' AS closed,
                (SELECT COUNT(*) FROM posts p WHERE p.user_id = u.id) AS post_count
         FROM users u
         ORDER BY u.id
@@ -1020,12 +997,17 @@ def admin_mute(request: Request, user_id: int, days: str = Form(...)):
     if days != "0" and days not in moderation.MUTE_CHOICES:
         return admin_back("/admin", error="参数不对")
     conn = connect()
-    target = conn.execute("SELECT username, role FROM users WHERE id=?", (user_id,)).fetchone()
+    target = conn.execute(
+        "SELECT username, role FROM users WHERE id=? AND password_hash!=''", (user_id,)
+    ).fetchone()
     if not target or target["role"] == "admin":
         conn.close()
-        return admin_back("/admin", error="不能禁言管理员" if target else "账号不存在")
+        return admin_back("/admin", error="不能禁言管理员" if target else "账号不存在或已注销")
     until = "" if days == "0" else moderation.mute_end(days)
     conn.execute("UPDATE users SET muted_until=? WHERE id=?", (until, user_id))
+    label = "永久禁言" if days == "forever" else f"禁言 {moderation.MUTE_CHOICES.get(days, '')}"
+    line = f"管理员对你{label}，期间不能发帖、评论和私信。" if until else "你的禁言已经解除。"
+    moderation.tell(conn, user_id, line)
     conn.commit()
     conn.close()
     said = f"已禁言 {target['username']}：{moderation.MUTE_CHOICES[days]}" if until else f"已解除 {target['username']} 的禁言"
@@ -1058,6 +1040,25 @@ def admin_review(request: Request, error: str = "", notice: str = ""):
     )
 
 
+@app.get("/admin/feedback")
+def admin_feedback(request: Request, show: str = "bad"):
+    _user, redirect = require_admin(request, "/admin/feedback")
+    if redirect:
+        return redirect
+    conn = connect()
+    count = dict(conn.execute("SELECT helpful, COUNT(*) FROM ask_feedback GROUP BY helpful").fetchall())
+    rows = conn.execute(
+        f"""
+        SELECT question, answer, mode, helpful, created_at FROM ask_feedback
+        {"" if show == "all" else "WHERE helpful=0"} ORDER BY id DESC LIMIT 100
+        """
+    ).fetchall()
+    conn.close()
+    return templates.TemplateResponse(
+        "feedback.html", ctx(request, rows=rows, show=show, good=count.get(1, 0), bad=count.get(0, 0))
+    )
+
+
 def remove_target(conn, kind: str, target_id: int) -> None:
     if kind == "post":
         delete_post(conn, target_id)
@@ -1070,15 +1071,16 @@ def remove_target(conn, kind: str, target_id: int) -> None:
 
 
 @app.post("/admin/pending/{kind}/{target_id}")
-def admin_pending(request: Request, kind: str, target_id: int, act: str = Form(...)):
+def admin_pending(request: Request, kind: str, target_id: int, act: str = Form(...), reason: str = Form("")):
     _user, redirect = require_admin(request, "/admin/review")
     if redirect:
         return redirect
     table = {"post": "posts", "comment": "comments"}.get(kind)
-    if not table or act not in ("pass", "reject"):
+    if not table or act not in ("pass", "reject") or (reason and reason not in moderation.REPORT_REASONS):
         return admin_back("/admin/review", error="参数不对")
     conn = connect()
-    if not conn.execute(f"SELECT 1 FROM {table} WHERE id=? AND pending=1", (target_id,)).fetchone():
+    row = conn.execute(f"SELECT * FROM {table} WHERE id=? AND pending=1", (target_id,)).fetchone()
+    if not row:
         conn.close()
         return admin_back("/admin/review", error="这条已经处理过，或作者自己删掉了")
     if act == "pass":
@@ -1086,6 +1088,12 @@ def admin_pending(request: Request, kind: str, target_id: int, act: str = Form(.
         conn.execute(f"UPDATE {table} SET pending=0, created_at=? WHERE id=?", (now_iso(), target_id))
     else:
         remove_target(conn, kind, target_id)
+        moderation.tell(
+            conn,
+            row["user_id"],
+            f"你的{moderation.KIND_NAMES[kind]}没有通过审核，已经删除。" + (f"原因：{reason}。" if reason else ""),
+            excerpt(row["title"] if kind == "post" else row["body"], 40),
+        )
     conn.commit()
     conn.close()
     return admin_back("/admin/review", notice="已公开" if act == "pass" else "已删除")
@@ -1134,6 +1142,22 @@ def admin_report(
             )
             steps.append(f"禁言{moderation.MUTE_CHOICES[mute]}")
         result = "，".join(steps)
+    reports = conn.execute(
+        "SELECT reporter_id, reason, body FROM reports WHERE kind=? AND target_id=? AND handled_at IS NULL",
+        (kind, target_id),
+    ).fetchall()
+    if act == "punish":
+        reasons = "、".join(dict.fromkeys(item["reason"] for item in reports))
+        # 不提「被举报」：私信只有收信人能举报，一提就知道是谁。
+        moderation.tell(
+            conn,
+            row["target_user_id"],
+            f"你的{moderation.KIND_NAMES[kind]}违反了社区规则，管理员的处理：{result}。原因：{reasons}。",
+            excerpt(reports[0]["body"], 40),
+        )
+    for item in reports:
+        said = "已经处理，谢谢。" if act == "punish" else "管理员看过了，没有发现违规。"
+        moderation.tell(conn, item["reporter_id"], f"你举报的{moderation.KIND_NAMES[kind]}{said}")
     conn.execute(
         """
         UPDATE reports SET result=?, handled_by=?, handled_at=?
@@ -1233,12 +1257,12 @@ def admin_user_state(request: Request, user_id: int, disabled: int = Form(...)):
         return RedirectResponse(f"/admin?error={quote('参数不对')}", status_code=303)
     conn = connect()
     target = conn.execute(
-        "SELECT id, role FROM users WHERE id=?",
+        "SELECT id, role FROM users WHERE id=? AND password_hash!=''",
         (user_id,),
     ).fetchone()
     if not target:
         conn.close()
-        return RedirectResponse(f"/admin?error={quote('账号不存在')}", status_code=303)
+        return RedirectResponse(f"/admin?error={quote('账号不存在或已注销')}", status_code=303)
     if target["id"] == user["id"] or (target["role"] or "") == "admin":
         conn.close()
         return RedirectResponse(f"/admin?error={quote('不能停用这个管理员账号')}", status_code=303)
@@ -1382,6 +1406,10 @@ def activity_notices(conn, user_id: int):
                 "thread": None,
             }
         )
+    notices = conn.execute(
+        "SELECT line, title, created_at FROM admin_notices WHERE user_id=? ORDER BY id DESC", (user_id,)
+    ).fetchall()
+    items += [{**dict(row), "name": "管理员", "avatar": "", "post_id": None, "thread": None} for row in notices]
     items.sort(key=lambda item: item["created_at"] or "", reverse=True)
     return items
 
@@ -1652,6 +1680,20 @@ def me_recovery(request: Request, recovery: str = Form(...)):
     return RedirectResponse(f"/me/settings?notice={quote('安全口令已保存')}", status_code=303)
 
 
+@app.post("/me/close")
+def me_close(request: Request, password: str = Form(...)):
+    redirect = login_required(request, "/me/settings")
+    if redirect:
+        return redirect
+    user = current_user(request)
+    limits.hit("password", user["id"], "密码尝试太多次了，")
+    error = close_account(user["id"], password)
+    if error:
+        return settings_back(error=error)
+    request.session.clear()
+    return RedirectResponse(f"/me?notice={quote('账号已注销，个人信息已删除')}", status_code=303)
+
+
 def settings_back(anchor: str = "", **said: str) -> RedirectResponse:
     query = "&".join(f"{key}={quote(value)}" for key, value in said.items())
     return RedirectResponse(f"/me/settings?{query}{anchor}", status_code=303)
@@ -1866,17 +1908,19 @@ class AskFeedback(BaseModel):
 
 @app.post("/api/ask")
 def api_ask(request: Request, payload: AskBody):
-    limits.limit_ask(request, current_user(request))
+    user = current_user(request)
+    limits.limit_ask(request, user)
     question = payload.question.strip()
     previous = request.session.get("ask_last") or {}
     offset = int(previous.get("n") or 0) + 1 if previous.get("q") == question else 0
     request.session["ask_last"] = {"q": question, "n": offset}
-    return answer_question(question, offset)
+    return answer_question(question, offset, spend=lambda: limits.spend_ai(request, user))
 
 
 @app.post("/api/ask/stream")
 def api_ask_stream(request: Request, payload: AskBody):
-    limits.limit_ask(request, current_user(request))
+    user = current_user(request)
+    limits.limit_ask(request, user)
     question = payload.question.strip()
     previous = request.session.get("ask_last") or {}
     offset = int(previous.get("n") or 0) + 1 if previous.get("q") == question else 0
@@ -1885,7 +1929,7 @@ def api_ask_stream(request: Request, payload: AskBody):
 
     def gen():
         try:
-            for event in stream_answer(question, offset, history):
+            for event in stream_answer(question, offset, history, lambda: limits.spend_ai(request, user)):
                 yield "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
         except Exception:
             yield (
@@ -1907,6 +1951,8 @@ def api_ask_stream(request: Request, payload: AskBody):
 @app.post("/api/ask/feedback")
 def api_ask_feedback(request: Request, payload: AskFeedback):
     limits.hit("feedback", limits.client_key(request), "反馈太频繁了，")
+    if not payload.helpful:
+        answer_cache.forget(payload.question)
     conn = connect()
     conn.execute(
         "INSERT INTO ask_feedback(question, answer, mode, helpful, created_at) VALUES(?,?,?,?,?)",

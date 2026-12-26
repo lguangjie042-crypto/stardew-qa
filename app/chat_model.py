@@ -17,6 +17,8 @@ MAX_TOKENS = 1000
 PLAIN_TEXT = "只用普通文字回答，不要用 Markdown 符号。"  # 网页会原样显示星号和井号
 BUSY = "小谷暂时连不上，请过一会儿再试。"
 log = logging.getLogger("uvicorn.error")
+# 所有提问共用，不用每次重新建立加密连接。
+_http = httpx.Client(timeout=httpx.Timeout(30.0, connect=5.0), limits=httpx.Limits(keepalive_expiry=60))
 
 
 class ChatError(Exception):
@@ -108,10 +110,9 @@ def _cloud(system: str, user: str) -> Iterator[str]:
         "enable_thinking": False,
     }
     headers = {"Authorization": f"Bearer {_setting('CLOUD_API_KEY')}"}
-    timeout = httpx.Timeout(30.0, connect=5.0)
     finished = ""
     try:
-        with httpx.stream("POST", _cloud_url(), json=body, headers=headers, timeout=timeout) as response:
+        with _http.stream("POST", _cloud_url(), json=body, headers=headers) as response:
             if response.status_code != 200:
                 response.read()
                 raise _failure(response.status_code, response.text)
@@ -132,7 +133,9 @@ def _cloud(system: str, user: str) -> Iterator[str]:
                     finished = choice.get("finish_reason") or finished
     except (httpx.HTTPError, httpx.InvalidURL, ValueError) as error:
         log.error("云端模型连接出错：%s", type(error).__name__)
-        raise ChatError(retry=isinstance(error, httpx.ConnectError)) from error
+        # RemoteProtocolError 多半是留着的连接已经被对方关了，重连一次就好。
+        again = (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError)
+        raise ChatError(retry=isinstance(error, again)) from error
     if not finished:
         log.error("云端模型的回答中途断开")
         raise ChatError()
@@ -152,7 +155,7 @@ def _failure(status: int, text: str) -> ChatError:
     log.error("云端模型返回错误：HTTP %s %s", status, code[:80])
     if "datainspection" in lowered.replace("_", ""):
         return ChatError("这个问题小谷没法回答，请换个说法，只问星露谷里的事。")
-    if "arrearage" in lowered or "freetieronly" in lowered:
+    if any(mark in lowered for mark in ("arrearage", "freetieronly", "insufficient_quota")):
         log.error("百炼账号欠费或免费额度用完，请到阿里云控制台处理")
         return ChatError()
     return ChatError(retry=status == 429 or status >= 500)

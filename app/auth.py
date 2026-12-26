@@ -56,6 +56,7 @@ AVATARS = [
 
 
 MIN_RECOVERY = 8
+CLOSED_NAME = "已注销用户"
 _BLANK_LETTERS = {"\u115f", "\u1160", "\u3164", "\uffa0", "\u2800"}
 
 
@@ -79,6 +80,8 @@ def _name_error(username: str) -> str | None:
         return "用户名里不能有看不见的字符"
     if username.startswith("@") or username.isdigit():
         return "用户名不能以 @ 开头，也不能全是数字，免得和序号混淆"
+    if CLOSED_NAME in username:
+        return "这个用户名留给已注销的账号，请换一个"
     if screen(username)[0]:
         return "用户名里有不合适的词，请换一个"
     return None
@@ -129,7 +132,7 @@ def get_user_by_id(user_id: int):
     row = conn.execute(
         """
         SELECT id, username, created_at, avatar, recovery_hash, recovery_ok, role, muted_until,
-               email, login_version,
+               email, login_version, password_hash='' AS closed,
                COALESCE(disabled, 0) AS disabled
         FROM users WHERE id=?
         """,
@@ -287,6 +290,45 @@ def change_password(user_id: int, old_password: str, new_password: str) -> str |
     store_password(conn, user_id, new_password)
     conn.commit()
     conn.close()
+    return None
+
+
+def close_account(user_id: int, password: str) -> str | None:
+    """注销账号：删掉个人信息，帖子、评论和私信留下，名字换成「已注销用户」。
+
+    这一行用户记录要留着，别人的回复和私信都指着它。密码清空就表示已注销，再也登录不了。"""
+    conn = connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT username, password_hash, role FROM users WHERE id=?", (user_id,)).fetchone()
+        if not row or not verify_password(password, row["password_hash"]):
+            return "当前密码不对"
+        if is_admin(row):
+            return "管理员账号不能注销，免得网站没人管理"
+        name = f"{CLOSED_NAME}{user_id:04d}"
+        conn.execute(
+            """
+            UPDATE users SET username=?, password_hash='', recovery_hash=NULL, recovery_ok=0, email=NULL,
+                   avatar='farmer', muted_until='', disabled=1, login_version=login_version+1
+            WHERE id=?
+            """,
+            (name, user_id),
+        )
+        conn.execute("UPDATE posts SET nickname=? WHERE user_id=?", (name, user_id))
+        conn.execute("UPDATE comments SET nickname=? WHERE user_id=?", (name, user_id))
+        # 有些旧评论把「回复 @名字：」直接写在正文开头。
+        for colon in "：:":
+            old = f"回复 @{row['username']}{colon}"
+            conn.execute(
+                "UPDATE comments SET body=? || substr(body, ?) WHERE substr(body, 1, ?)=?",
+                (f"回复 @{name}{colon}", len(old) + 1, len(old), old),
+            )
+        # 别人拉黑这个账号的记录留着，不然以前的评论又会冒出来提醒对方。
+        for table in ("post_likes", "post_saves", "blocks", "email_codes", "notice_reads", "like_reads", "admin_notices"):
+            conn.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
+        conn.commit()
+    finally:
+        conn.close()  # 没提交的改动会自动撤回
     return None
 
 

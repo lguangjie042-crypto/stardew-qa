@@ -130,6 +130,8 @@ def has_blocked(conn, user_id: int, other_id: int) -> bool:
 
 def chat_state(conn, sender, recipient_id: int) -> tuple[str, bool]:
     """返回（不能发的原因, 这是不是第一次找陌生人）。"""
+    if conn.execute("SELECT 1 FROM users WHERE id=? AND password_hash=''", (recipient_id,)).fetchone():
+        return "对方已注销账号，不能再发私信。", False
     if has_blocked(conn, sender["id"], recipient_id):
         return "你已拉黑对方。解除拉黑后才能发私信。", False
     if has_blocked(conn, recipient_id, sender["id"]):
@@ -217,6 +219,18 @@ def pending_items(conn) -> list[dict]:
         """
     ).fetchall()
     return [{**dict(row), "word": screen(row["body"])[1]} for row in rows]
+
+
+def tell(conn, user_id: int | None, line: str, title: str = "") -> None:
+    """把审核和举报的结果放进这个人的「消息」。不写是谁举报的，也不写别人的私信内容。"""
+    if user_id:
+        conn.execute(
+            """
+            INSERT INTO admin_notices(user_id, line, title, created_at)
+            SELECT id, ?, ?, ? FROM users WHERE id=? AND password_hash!=''
+            """,
+            (line, title, datetime.now(timezone.utc).isoformat(timespec="seconds"), user_id),
+        )
 
 
 def todo_count(conn) -> int:

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import unittest
 from unittest import mock
 
@@ -42,14 +41,19 @@ class ModelCalcRetrievalTest(unittest.TestCase):
         self.assertIn("阿比盖尔", titles)
 
     def test_ask_pipeline_does_not_return_prepared_compare_sentence(self) -> None:
-        from app.ai import answer_question
+        from app import ai
 
-        with mock.patch.dict(os.environ, {"CHAT_PROVIDER": "ollama"}):  # 不去调用收费的云端接口
-            result = answer_question("春天最贵的种子单价加上秋天最贵种子单价是多少")
-        answer = result.get("answer") or ""
-        self.assertNotIn("按 Wiki 里春季秋季种子的购买价格比较", answer)
-        self.assertNotIn("最贵的是蔓越莓种子，240 金", answer)
-        self.assertIn(result.get("mode"), {"ollama", "langchain"})
+        said = "春季最贵的是仙人掌种子，150金；秋季最贵的是蔓越莓种子，240金。一共 390 金。"
+        # 换成假的模型：不花钱，也不用开本机 Ollama。这里要确认的是，计算题交给了模型。
+        with (
+            mock.patch.object(ai.chat_model, "stream", return_value=iter([said])) as asked,
+            mock.patch.object(ai.chat_model, "unavailable", return_value=""),
+            mock.patch.object(ai, "answer_cache", mock.Mock(find=lambda *_: "")),
+        ):
+            result = ai.answer_question("春天最贵的种子单价加上秋天最贵种子单价是多少")
+        asked.assert_called_once()
+        self.assertEqual(result["answer"], said)
+        self.assertNotEqual(result["mode"], "wiki")
 
 
 if __name__ == "__main__":

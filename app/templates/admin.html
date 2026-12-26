@@ -32,9 +32,9 @@
         <td>{{ account.username }}{% if account.role == 'admin' %} · 管理员{% endif %}</td>
         <td>{{ account.created_at | forum_when }}</td>
         <td>{{ account.post_count }}</td>
-        <td>{% if account.disabled %}已停用{% elif account.muted %}禁言中{% else %}使用中{% endif %}</td>
+        <td>{% if account.closed %}已注销{% elif account.disabled %}已停用{% elif account.muted %}禁言中{% else %}使用中{% endif %}</td>
         <td>
-          {% if account.role != 'admin' %}
+          {% if account.role != 'admin' and not account.closed %}
           <form method="post" action="/admin/users/{{ account.id }}/mute" class="mute-form">
             {% if account.muted %}
             <input type="hidden" name="days" value="0">

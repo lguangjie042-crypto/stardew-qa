@@ -10,7 +10,7 @@
     ollama: "由本地模型整理",
     cloud: "由 AI 根据 Wiki 资料整理",
     llm: "由在线模型整理",
-    wiki: "来自 Wiki 原文整理",
+    wiki: "直接查自 Wiki，没有用 AI",
     off: "小谷提示",
   };
 
@@ -185,7 +185,7 @@
   }
 
   function disclaimerHtml(mode) {
-    if (mode === "off") return ""; // 出错提示不是 AI 写的
+    if (mode === "off" || mode === "wiki") return ""; // 出错提示和直接查到的答案不是 AI 写的
     return '<p class="ask-disclaimer">本文字由AI生成，请注意辨别真伪。</p>';
   }
 

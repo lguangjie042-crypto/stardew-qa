@@ -176,6 +176,14 @@ def init_db() -> None:
             created_at TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS ask_cache (
+            key TEXT PRIMARY KEY,
+            question TEXT NOT NULL,
+            answer TEXT NOT NULL,
+            at REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ask_cache_question ON ask_cache(question);
+
         CREATE TABLE IF NOT EXISTS rate_hits (
             scope TEXT NOT NULL,
             who TEXT NOT NULL,
@@ -202,6 +210,15 @@ def init_db() -> None:
         );
 
         -- body 是举报那一刻的内容，对方事后删掉也还能处理。
+        CREATE TABLE IF NOT EXISTS admin_notices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            line TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS admin_notices_user ON admin_notices(user_id);
+
         CREATE TABLE IF NOT EXISTS reports (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             reporter_id INTEGER NOT NULL REFERENCES users(id),
@@ -227,6 +244,8 @@ def init_db() -> None:
         conn.execute("ALTER TABLE wiki_pages ADD COLUMN category TEXT")
     if "html" not in wiki_cols:
         conn.execute("ALTER TABLE wiki_pages ADD COLUMN html TEXT")
+    # 每次提问都要看一遍全部页面名。有了这个索引就不用翻正文，快很多。
+    conn.execute("CREATE INDEX IF NOT EXISTS wiki_names ON wiki_pages(title, display_title, url)")
     user_cols = [row[1] for row in conn.execute("PRAGMA table_info(users)")]
     if "avatar" not in user_cols:
         conn.execute("ALTER TABLE users ADD COLUMN avatar TEXT DEFAULT 'farmer'")

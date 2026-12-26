@@ -18,7 +18,7 @@
 
 在电脑的 PowerShell 里运行，把 `服务器IP` 换成你的。登录名阿里云一般是 `root`。
 
-打包网站代码（只包含已经提交到 Git 的内容，不会带上 `.env` 和你的歌）：
+打包网站代码（只包含已经提交到 Git 的内容，不会带上 `.env`）：
 
 ```powershell
 cd $env:USERPROFILE\stardew-qa
@@ -58,6 +58,7 @@ sudo nano /opt/stardew-qa/.env
 | 设置 | 填什么 |
 |---|---|
 | `CLOUD_API_KEY`、`CLOUD_BASE_URL` | 阿里云百炼的密钥和地址，和电脑上的一样 |
+| `ASK_AI_PER_PERSON`、`ASK_DAILY_LIMIT` | 每人每天、全站每天最多用 AI 回答几次，默认 3 和 500。想少花钱就调小 |
 | `SITE_CONTACT` | 隐私说明里公开显示的联系方式，别用私人邮箱 |
 | `SITE_ICP` | 备案号，备案下来后再填 |
 | `SMTP_*` | 发邮件的设置，填了才能用邮箱找回密码 |

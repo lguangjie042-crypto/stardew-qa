@@ -35,6 +35,16 @@ class WikiStructureStorageTest(unittest.TestCase):
         self.assertIn("wiki_fact_items", names)
         self.assertIn("wiki_sections", names)
 
+    def test_currency_icons_become_words(self) -> None:
+        from app.wiki_structure import _sections
+
+        icon = '<span data-sort-value="50"><img alt="Qi Gem.png" src="x.png" />&#32;50</span>'
+        html = f"<h2>商品</h2><p>马笛 {icon}</p><h2>说明</h2><p>花费 {icon}个齐钻购买</p>"
+        self.assertEqual(
+            [" ".join(section["text"].split()) for section in _sections(html)],
+            ["马笛 50 齐钻", "花费 50 齐钻购买"],
+        )
+
     def test_parsnip_facts_come_from_infobox(self) -> None:
         from app.wiki_structure import parse_wiki_structure
 

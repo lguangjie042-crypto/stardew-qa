@@ -77,6 +77,7 @@ if (location.search.indexOf("removed=") >= 0 || location.search.indexOf("deleted
 <section class="card">
   <h1>登录或注册</h1>
   <p class="muted">论坛发帖需要账号。注册时请同时设安全口令，方便找回密码。</p>
+  {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   <div class="grid two">
     <form method="post" action="/me/login" class="stack">

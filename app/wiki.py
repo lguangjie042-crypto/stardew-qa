@@ -1055,21 +1055,23 @@ def get_pages_named(names: list[str]) -> list[dict]:
 
 def pages_mentioned_in(question: str) -> list[dict]:
     conn = connect()
-    rows = conn.execute(
-        """
-        SELECT pageid, title, COALESCE(NULLIF(display_title, ''), title) AS display_title,
-               category, url, summary, body
-        FROM wiki_pages
-        """
-    ).fetchall()
-    conn.close()
+    rows = conn.execute("SELECT pageid, title, display_title FROM wiki_pages").fetchall()
     # 先把口语别名换成条目名，便于「三文鱼」对上「鲑鱼」。
     expanded = expand_question_aliases(question)
     found = []
     for row in rows:
         name = row["display_title"] or row["title"]
         if title_mentioned(name, question) or title_mentioned(name, expanded):
-            found.append(dict(row))
+            page = conn.execute(
+                """
+                SELECT pageid, title, COALESCE(NULLIF(display_title, ''), title) AS display_title,
+                       category, url, summary, body
+                FROM wiki_pages WHERE pageid=?
+                """,
+                (row["pageid"],),
+            ).fetchone()
+            found.append(dict(page))
+    conn.close()
     found.sort(key=lambda item: len(item["display_title"] or item["title"]), reverse=True)
     return found
 
@@ -1395,7 +1397,7 @@ def _horse_to_stable(text: str) -> str:
     if "马" not in text:
         return text
     words = [title for title in _wiki_title_list() if "马" in title and title in text]
-    words += ["马上", "马铃薯", "马车", "马桶", "马虎", "罗马", "河马", "海马"]
+    words += ["马上", "马笛", "马铃薯", "马车", "马桶", "马虎", "罗马", "河马", "海马"]
     pattern = "|".join(re.escape(word) for word in sorted(words, key=len, reverse=True))
     return re.sub(f"({pattern})|马", lambda match: match.group(1) or "马厩", text)
 

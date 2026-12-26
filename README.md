@@ -37,15 +37,24 @@ python -m uvicorn app.main:app --reload --port 8000
 
 小谷回答一个问题分四步：在本地 Wiki 库（SQLite）里检索，整理成要点，让大模型只根据要点写答案，再检查答案里的数字和名称是不是都来自要点。通不过检查就不显示。
 
+云端模型按字数收费，所以能不用就不用：
+
+- 数量、名单、价格、送礼喜好、营业时间，要点里就是现成答案，程序直接回答，不调用大模型。
+- 大模型答过的题会存 90 天，相同问题直接用。Wiki 资料、提示词或模型变了，旧答案自动作废；有人点「没帮助」也会作废。
+- 每人每天最多用大模型问 `ASK_AI_PER_PERSON` 次（默认 3，管理员不限），全站每天最多 `ASK_DAILY_LIMIT` 次（默认 500）。
+- 每次发给大模型的资料最多约 4000 字。
+
 大模型在 `.env` 里选，改完重启网站：
 
 - `CHAT_PROVIDER=cloud`：用阿里云百炼，填 `CLOUD_API_KEY` 和 `CLOUD_BASE_URL`，默认模型是 `qwen3.8-flash`，已关闭思考模式。服务器不用装 Ollama，也不用显卡。发出去的只有这一句问题和 Wiki 要点。
-- `CHAT_PROVIDER=ollama`：用本机模型，先运行 `ollama pull granite3.2:8b`。
+- `CHAT_PROVIDER=ollama`：用本机模型，先运行 `ollama pull granite3.2:8b`。只适合在自己电脑上免费试用，部署到服务器时用不到。
 
 检查答题质量：
 
 ```powershell
 python scripts/check_answers.py
 ```
+
+默认只检查资料里有没有答案，不调用大模型，不花钱。加 `--ai 15` 挑 15 题让大模型答，加 `--ai` 全部都答。题目和每题必须出现的词在 `scripts/check_questions.txt`，可以直接往里加。
 
 它会用当前选的模型回答 15 道验收题。用云端模型时会产生少量费用。

@@ -10,7 +10,7 @@ import time
 
 from fastapi import Request
 
-from .auth import session_secret
+from .auth import is_admin, session_secret
 from .db import connect
 
 MINUTE, HOUR, DAY = 60, 3600, 86400
@@ -121,15 +121,67 @@ def forget(scope: str, who: object) -> None:
     conn.close()
 
 
+def undo(scope: str, who: object) -> None:
+    """退回最近记的一次。"""
+    conn = connect()
+    conn.execute(
+        """
+        DELETE FROM rate_hits WHERE rowid = (
+            SELECT rowid FROM rate_hits WHERE scope=? AND who=? ORDER BY at DESC LIMIT 1
+        )
+        """,
+        (scope, str(who)),
+    )
+    conn.commit()
+    conn.close()
+
+
+def _daily(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.getenv(name, "").strip() or default))
+    except ValueError:
+        return default
+
+
+def ai_per_person() -> int:
+    return _daily("ASK_AI_PER_PERSON", 3)
+
+
 def limit_ask(request: Request, user) -> None:
+    """所有提问都算，防止有人不停地刷。"""
     ip = client_key(request)
     if user:
         hit("ask_user", user["id"], "提问太频繁了，")
         hit("ask_ip", ip, "这个网络今天提问太多了，")
     else:
         hit("ask_guest", ip, "提问太频繁了，登录后次数更多，")
+
+
+def spend_ai(request: Request, user):
+    """真正调用 AI 之前记一次，返回「退回这一次」的函数。管理员只受全站上限约束。
+
+    已经花了钱却没给出答案时，用 refund(billed=True)：只退本人的次数，全站和网络的照算。"""
+    each, ip = ai_per_person(), client_key(request)
+    free = "数量、名单、价格、送礼喜好和营业时间这类问题不限次，可以接着问。"
+    rules = [("ask_total", "all", _daily("ASK_DAILY_LIMIT", 500), "小谷今天用 AI 回答的问题已经到上限了，")]
+    if not is_admin(user):
+        who = ("ai_user", user["id"]) if user else ("ai_guest", ip)
+        rules.insert(0, (*who, each, f"今天的 AI 提问次数用完了（每人每天 {each} 次），"))
+        # 同一个网络里换着账号问也有上限，宿舍、网吧这种多人共用的留了余量。
+        rules.insert(1, ("ai_ip", ip, each * 10, "这个网络今天的 AI 提问次数用完了，"))
+    taken = []
+
+    def refund(billed: bool = False) -> None:
+        for scope, key in taken:
+            if not billed or scope in ("ai_user", "ai_guest"):
+                undo(scope, key)
+
     try:
-        total = int(os.getenv("ASK_DAILY_LIMIT", "2000"))
-    except ValueError:
-        total = 2000
-    hit("ask_total", "all", "小谷今天回答的问题已经到上限了，", ((max(1, total), DAY),))
+        for scope, key, count, message in rules:
+            hit(scope, key, message, ((count, DAY),))
+            taken.append((scope, key))
+    except RateLimited as error:
+        refund()
+        error.message += free
+        raise
+    return refund

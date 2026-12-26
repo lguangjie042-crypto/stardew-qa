@@ -38,37 +38,6 @@ h1, h2 { line-height: 1.55; font-weight: 400; }
   background: transparent;
 }
 .wordmark { display: none; }
-.bgm {
-  position: fixed;
-  right: 18px;
-  bottom: 18px;
-  z-index: 30;
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: #7a4a22;
-  font-family: "Segoe UI Symbol", sans-serif;
-  font-size: 30px;
-  letter-spacing: 0;
-  line-height: 1;
-  cursor: pointer;
-  text-shadow: 0 1px 0 #fff8e8, 0 0 3px #fff8e8;
-}
-.bgm-x {
-  display: none;
-  position: absolute;
-  left: 50%;
-  top: 48%;
-  transform: translate(-50%, -56%);
-  color: #e10600;
-  font-size: 16px;
-  font-weight: 900;
-  line-height: 1;
-  text-shadow: 0 0 2px #fff;
-}
-.bgm.is-paused .bgm-x { display: block; }
 .top {
   position: relative;
   display: flex;

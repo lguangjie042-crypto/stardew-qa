@@ -69,7 +69,7 @@ class ModerationTest(SiteCase):
 
     def test_new_strangers_per_day_are_limited(self) -> None:
         for n in range(5, 16):
-            self.sql("INSERT INTO users(id, username, password_hash, created_at) VALUES (?, ?, '', '')", n, f"路人{n}")
+            self.sql("INSERT INTO users(id, username, password_hash, created_at) VALUES (?, ?, 'x', '')", n, f"路人{n}")
         codes = [self.say(self.a, n).status_code for n in range(5, 16)]
         self.assertEqual(codes, [303] * 10 + [429])
 
@@ -241,6 +241,65 @@ class ModerationTest(SiteCase):
         self.admin.post("/admin/reports/comment/2", data={"act": "ignore"})
         self.assertEqual([r["body"] for r in self.rows("SELECT body FROM comments")], ["好评论"])
         self.assertIn("没有待处理的举报", self.admin.get("/admin/review").text)
+
+    def told(self, client) -> str:
+        return client.get("/notices").text
+
+    def test_people_are_told_the_result(self) -> None:
+        self.post(self.a, HIDDEN, "待审标题")
+        self.admin.post("/admin/pending/post/1", data={"act": "reject", "reason": "辱骂攻击"})
+        page = self.told(self.a)
+        self.assertIn("你的帖子没有通过审核，已经删除。原因：辱骂攻击。", page)
+        self.assertIn("待审标题", page)
+
+        self.post(self.a, "正文", "被举报的帖子")
+        self.report(self.b, "post", 2, "骚扰")
+        self.admin.post("/admin/reports/post/2", data={"act": "punish", "remove": "1", "mute": "7"})
+        page = self.told(self.a)
+        self.assertIn("删除内容，禁言7 天。原因：骚扰。", page)
+        self.assertNotIn("小红", page)
+        self.assertIn("你举报的帖子已经处理，谢谢。", self.told(self.b))
+        self.assertNotIn("禁言", self.told(self.b))
+        self.assertNotIn("管理员", self.told(self.c))
+
+        bad = self.admin.post("/admin/pending/post/1", data={"act": "reject", "reason": "乱写"}).headers["location"]
+        self.assertIn("error=", bad)
+
+    def test_report_notices_do_not_leak_messages_or_reporters(self) -> None:
+        self.say(self.a, 3, "很难听的私信")
+        self.report(self.b, "message", 1)
+        self.admin.post("/admin/reports/message/1", data={"act": "ignore"})
+        page = self.told(self.b)
+        self.assertIn("你举报的私信管理员看过了，没有发现违规。", page)
+        self.assertNotIn("很难听", page)
+        self.assertNotIn("管理员", self.told(self.a))
+
+    def test_direct_mute_and_delete_are_told_and_counted_as_unread(self) -> None:
+        url = self.post(self.a, "正文", "要删的帖子")
+        self.told(self.a)
+        self.sql("UPDATE notice_reads SET read_at='2020-01-01T00:00:00+00:00'")
+        self.admin.post(f"{url}/delete")
+        self.admin.post("/admin/users/2/mute", data={"days": "forever"})
+        conn = main.connect()
+        self.assertTrue(main.notices_unread(conn, 2))
+        conn.close()
+        page = self.told(self.a)
+        self.assertIn("管理员删除了你的帖子。", page)
+        self.assertIn("管理员对你永久禁言", page)
+        own = self.post(self.b)
+        self.b.post(f"{own}/delete")
+        self.assertNotIn("管理员", self.told(self.b))
+
+    def test_feedback_page(self) -> None:
+        for question, helpful in (("南瓜几天成熟", False), ("草莓多少钱", True)):
+            data = {"question": question, "answer": "<b>回答</b>", "mode": "cloud", "helpful": helpful}
+            self.a.post("/api/ask/feedback", json=data)
+        page = self.admin.get("/admin/feedback").text
+        self.assertIn("南瓜几天成熟", page)
+        self.assertNotIn("草莓多少钱", page)
+        self.assertNotIn("<b>回答</b>", page)
+        self.assertIn("草莓多少钱", self.admin.get("/admin/feedback?show=all").text)
+        self.assertEqual(self.a.get("/admin/feedback").status_code, 303)
 
     def test_review_tools_are_admin_only(self) -> None:
         self.post(self.a, HIDDEN)

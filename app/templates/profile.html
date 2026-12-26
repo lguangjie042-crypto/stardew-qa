@@ -5,7 +5,8 @@
 <section class="card">
   <div class="row">
     <h1><span class="avatar">{{ avatar_emoji(profile.avatar) }}</span> {{ profile.username }} <span class="handle">{{ user_handle(profile.id) }}</span></h1>
-    {% if user and user.id != profile.id %}
+    {% if profile.closed %}
+    {% elif user and user.id != profile.id %}
     <div class="actions">
       <a class="btn gold" href="/chat/{{ profile.id }}">私聊</a>
       <form method="post" action="/u/{{ profile.id }}/block">
@@ -17,7 +18,7 @@
     <a class="btn gold" href="/me?next=/u/{{ '%04d'|format(profile.id) }}">登录后私聊</a>
     {% endif %}
   </div>
-  <p class="muted">这个序号不会随用户名改变。发帖时写 {{ user_handle(profile.id) }} 就能提到 TA。</p>
+  <p class="muted">{% if profile.closed %}这个账号已经注销，不能再登录，也收不到私信。{% else %}这个序号不会随用户名改变。发帖时写 {{ user_handle(profile.id) }} 就能提到 TA。{% endif %}</p>
   {% if blocked %}<p class="error">你已拉黑 TA。TA 不能再给你发私信，TA 的评论、提到和点赞也不会再提醒你。</p>{% endif %}
 </section>
 <section class="card">

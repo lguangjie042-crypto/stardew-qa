@@ -10,9 +10,9 @@
   </div>
   <div class="notice-list">
     {% for item in items %}
-    <a class="notice-item" href="/forum/{{ item.post_id }}?back={{ ((list_path|default('/notices')) ~ '?next=' ~ back)|urlencode }}{% if item.thread %}&thread={{ item.thread }}{% endif %}">
+    {% if item.post_id %}<a class="notice-item" href="/forum/{{ item.post_id }}?back={{ ((list_path|default('/notices')) ~ '?next=' ~ back)|urlencode }}{% if item.thread %}&thread={{ item.thread }}{% endif %}">{% else %}<div class="notice-item">{% endif %}
       <span class="notice-main">
-        <span class="avatar">{{ avatar_emoji(item.avatar) }}</span>
+        <span class="avatar">{{ avatar_emoji(item.avatar) if item.avatar else '📢' }}</span>
         <span class="notice-body">
           <span class="notice-name">{{ item.name }}</span>
           <span class="notice-line">{{ item.line }}</span>
@@ -20,7 +20,7 @@
         </span>
       </span>
       <span class="notice-title">{{ item.title }}</span>
-    </a>
+    {% if item.post_id %}</a>{% else %}</div>{% endif %}
     {% else %}
     <p class="muted">{{ empty|default('还没有消息。') }}</p>
     {% endfor %}

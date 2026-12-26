@@ -58,6 +58,7 @@ class CloudTest(unittest.TestCase):
                 },
             ),
             mock.patch.object(chat_model.time, "sleep"),
+            mock.patch.object(ai, "answer_cache", mock.Mock(find=lambda *_: "")),  # 不读写真的数据库
             mock.patch.object(ai, "_retrieve", return_value={"notes": NOTES, "sources": [{"title": "南瓜"}]}),
         ):
             patch.start()
@@ -92,7 +93,7 @@ class CloudTest(unittest.TestCase):
         self.assertEqual(len(self.server.seen), 4)
 
     def test_bad_key_or_unpaid_is_not_retried_and_stays_private(self) -> None:
-        for status, code in ((401, "invalid_api_key"), (400, "Arrearage"), (403, "AllocationQuota.FreeTierOnly")):
+        for status, code in ((401, "invalid_api_key"), (400, "Arrearage"), (403, "AllocationQuota.FreeTierOnly"), (403, "insufficient_quota")):
             self.server.seen.clear()
             with self.assertLogs(chat_model.log, "ERROR") as logs:
                 reply = self.ask(failure(status, code))
@@ -122,6 +123,14 @@ class CloudTest(unittest.TestCase):
             with mock.patch.dict(os.environ, {name: value}):
                 self.assertEqual(self.ask()["answer"], chat_model.BUSY, value)
         self.assertEqual(self.server.seen, [])
+
+    def test_connect_timeout_is_retried_once(self) -> None:
+        with (
+            mock.patch.object(chat_model._http, "stream", side_effect=chat_model.httpx.ConnectTimeout("慢")) as sent,
+            mock.patch.object(chat_model.time, "sleep"),
+        ):
+            self.assertEqual(self.ask()["answer"], chat_model.BUSY)
+        self.assertEqual(sent.call_count, 2)
 
     def test_unreachable_server(self) -> None:
         with mock.patch.dict(os.environ, {"CLOUD_BASE_URL": "http://127.0.0.1:1/v1"}):

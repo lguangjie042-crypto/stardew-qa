@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}小谷的评价 · 星露谷问答社{% endblock %}
+{% block content %}
+<section class="card">
+  <div class="row">
+    <h1>小谷的评价</h1>
+    <a class="btn" href="/admin/review">审核和举报</a>
+  </div>
+  <p class="muted">有帮助 {{ good }} 次，没帮助 {{ bad }} 次。这里不记是谁评的，最多显示最近 100 条。</p>
+  <p>{% if show == 'all' %}<a href="/admin/feedback">只看没帮助的</a>{% else %}<a href="/admin/feedback?show=all">全部都看</a>{% endif %}</p>
+</section>
+<section class="card">
+  {% for row in rows %}
+  <div class="review-item">
+    <p><strong>{{ row.question }}</strong> · {{ '有帮助' if row.helpful else '没帮助' }}
+      · {{ {'wiki': '直接查 Wiki', 'off': '没给出答案'}.get(row.mode, 'AI 回答') }}
+      · <span class="muted">{{ row.created_at | forum_when }}</span></p>
+    <blockquote class="quoted">{{ row.answer }}</blockquote>
+  </div>
+  {% else %}
+  <p class="muted">还没有{{ '' if show == 'all' else '「没帮助」的' }}评价。</p>
+  {% endfor %}
+</section>
+{% endblock %}

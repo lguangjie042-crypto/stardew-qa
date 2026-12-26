@@ -5,13 +5,16 @@ import re
 from .db import connect
 from .wiki import _cell_text, _headed_tables, _row_cells, _table_records, html_to_text
 
-STRUCTURE_VERSION = "v5"
+STRUCTURE_VERSION = "v9"
 
 LEAD_HEADING = "简介"
+LEAD_TABLE_HEADING = "总表"
 _SKIP_QA_HEADINGS = {
     "目录",
     "历史",
     "参考",
+    "参考资料",
+    "引用",
     "外部链接",
     "画廊",
     "趣闻",
@@ -173,24 +176,77 @@ def _without_tables(html: str) -> str:
     return "".join(kept)
 
 
-def _lead_text(html: str) -> str:
-    """第一个正文标题之前的段落。怎么获得、怎么进入，Wiki 多半写在这里。"""
-    end = len(html)
+def _lead_html(html: str) -> str:
     for match in re.finditer(r"<h[2-3]\b[^>]*>(.*?)</h[2-3]>", html, flags=re.I | re.S):
         if _clean(_cell_text(match.group(1))) != "目录":
-            end = match.start()
-            break
-    head = _without_tables(html[:end])
-    texts = [_clean(html_to_text(part)) for part in re.findall(r"<p\b[^>]*>(.*?)</p>", head, flags=re.I | re.S)]
-    return "\n".join(text for text in texts if text)
+            return html[: match.start()]
+    return html
+
+
+_LEAD_PART = re.compile(r"<p\b[^>]*>(.*?)</p>|<li\b([^>]*)>(.*?)(?=</?li\b)", re.I | re.S)
+
+
+def _lead_text(html: str) -> str:
+    """第一个正文标题之前的段落和列表。怎么获得、怎么进入，Wiki 多半写在这里。"""
+    texts = []
+    for match in _LEAD_PART.finditer(_without_tables(_lead_html(html))):
+        if re.search(r"toclevel|gallerybox", match.group(2) or ""):
+            continue
+        text = _clean(html_to_text(match.group(1) or match.group(3) or ""))
+        if text:
+            texts.append(text if match.group(1) else f"- {text}")
+    return "\n".join(texts)
+
+
+def _lead_table(html: str) -> str:
+    """「水果」「戒指」这类页面没有小节，名单表格就放在开头。一行一种，写明每一栏是什么。"""
+    lines = []
+    for _heading, attrs, inner in _headed_tables(_lead_html(html)):
+        headers, records = _table_records(inner)
+        if "wikitable" not in attrs.lower() or "名称" not in headers:
+            continue
+        for record in records:
+            name = _clean(record.get("名称") or "")
+            if name and "(+10%)" not in name:
+                cells = [f"{key} {_clean(value)}" for key, value in record.items() if key != "名称"]
+                lines.append(f"{name}：{'；'.join(cells)}")
+    return "\n".join(lines)
+
+
+# Wiki 只用小图标表示这些货币，转成文字时图标没了，「50 齐钻」会变成「50」。
+_CURRENCY_ICONS = {
+    "Qi Gem": "齐钻",
+    "Calico Egg": "卡利科三花蛋",
+    "QiCoin": "齐币",
+    "Token": "星星币",
+    "Golden Walnut": "金色核桃",
+}
+_CURRENCY = re.compile(
+    rf'<img\b[^>]*\balt="({"|".join(_CURRENCY_ICONS)})\.png"[^>]*>((?:&#32;|&#160;|&nbsp;|\s|</a>)*)(\d[\d,]*)',
+    re.I,
+)
+
+
+def _name_currency(html: str) -> str:
+    names = {icon.lower(): name for icon, name in _CURRENCY_ICONS.items()}
+    return _CURRENCY.sub(lambda found: f"{found[2]}{found[3]} {names[found[1].lower()]}", html)
+
+
+def _same_currency_once(text: str) -> str:
+    """原文图标后面有时已经写了货币名，去掉重复的一个。"""
+    return re.sub(rf"({'|'.join(_CURRENCY_ICONS.values())})\s*个?\s*\1", r"\1", text)
 
 
 def _sections(html: str) -> list[dict]:
+    html = _name_currency(html)
     matches = list(re.finditer(r"<h([2-3])\b[^>]*>", html, flags=re.I))
     sections: list[dict] = []
     lead = _lead_text(html)
     if lead:
         sections.append({"heading": LEAD_HEADING, "level": 2, "text": lead, "use_for_qa": 1})
+    table = _lead_table(html)
+    if table:
+        sections.append({"heading": LEAD_TABLE_HEADING, "level": 2, "text": table, "use_for_qa": 1})
     for index, match in enumerate(matches):
         level = int(match.group(1))
         close = re.search(r"</h[2-3]>", html[match.end() :], flags=re.I)
@@ -210,6 +266,8 @@ def _sections(html: str) -> list[dict]:
                 "use_for_qa": 0 if heading in _SKIP_QA_HEADINGS else 1,
             }
         )
+    for section in sections:
+        section["text"] = _same_currency_once(section["text"])
     return sections
 
 
