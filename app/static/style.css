@@ -879,7 +879,23 @@ summary.icon-btn {
 .text-btn.count { margin-left: auto; }
 .text-btn.danger { color: #9a2b1f; }
 form.inline { display: inline; }
-.admin-table { width: 100%; border-collapse: collapse; }
+a.text-btn { text-decoration: none; }
+.pending-tag { color: #9a4a12; font-weight: 700; }
+.quoted {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border-left: 4px solid #c9a66b;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.review-item { border-top: 1px dashed #c9a66b; padding: 12px 0; }
+.review-item .actions, .mute-form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.review-item .check { display: inline-flex; align-items: center; gap: 6px; }
+.review-item .check input { width: auto; }
+.review-item select, .mute-form select { width: auto; font: inherit; }
+.block-form { margin-left: auto; }
+.table-scroll { overflow-x: auto; }
+.admin-table { width: 100%; min-width: 620px; border-collapse: collapse; }
 .admin-table th,
 .admin-table td {
   text-align: left;

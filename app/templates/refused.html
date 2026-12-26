@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}没有发出去 · 星露谷问答社{% endblock %}
+{% block content %}
+<section class="card stack">
+  <h1>没有发出去</h1>
+  <p class="error">{{ message }}</p>
+  {% if text %}
+  <label>你刚才写的内容，可以复制出来修改 <textarea rows="6" readonly>{{ text }}</textarea></label>
+  {% endif %}
+  <p><a href="/">回首页</a></p>
+</section>
+{% endblock %}

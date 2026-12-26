@@ -28,6 +28,8 @@ RULES: dict[str, tuple[tuple[int, int], ...]] = {
     "post": ((5, 10 * MINUTE), (20, DAY)),
     "comment": ((10, MINUTE), (200, DAY)),
     "message": ((20, MINUTE), (300, DAY)),
+    "stranger": ((10, DAY),),
+    "report": ((20, DAY),),
     "ask_guest": ((5, MINUTE), (30, DAY)),
     "ask_user": ((10, MINUTE), (100, DAY)),
     "ask_ip": ((300, DAY),),

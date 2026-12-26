@@ -35,6 +35,11 @@
     <div class="chat-head">
       <a class="chat-back" href="/chat" aria-label="返回">&lt;</a>
       <h2><a class="avatar-link" href="/u/{{ '%04d'|format(peer.id) }}">{{ avatar_emoji(peer.avatar) }}</a> {{ peer.username }}</h2>
+      <form method="post" action="/u/{{ peer.id }}/block" class="block-form">
+        <input type="hidden" name="next" value="/chat/{{ peer.id }}">
+        <input type="hidden" name="on" value="{{ 0 if blocked else 1 }}">
+        <button class="text-btn" type="submit">{% if blocked %}解除拉黑{% else %}拉黑{% endif %}</button>
+      </form>
     </div>
     <div class="chat-log">
       {% for m in messages %}
@@ -43,16 +48,20 @@
         {% if m.post_id %}
         <a href="/forum/{{ m.post_id }}?back={{ ('/chat/' ~ peer.id)|urlencode }}">{{ m.post_title or '查看帖子' }}</a>
         {% endif %}
-        <span class="muted">{{ m.created_at | forum_when }}</span>
+        <span class="muted">{{ m.created_at | forum_when }}{% if m.sender_id != user.id %} · <a class="text-btn" href="/report?kind=message&id={{ m.id }}&back={{ ('/chat/' ~ peer.id)|urlencode }}">举报</a>{% endif %}</span>
       </div>
       {% else %}
       <p class="muted">打个招呼吧。</p>
       {% endfor %}
     </div>
+    {% if chat_note %}
+    <p class="muted">{{ chat_note }}</p>
+    {% else %}
     <form method="post" action="/chat/{{ peer.id }}" class="stack">
       <label>消息 <textarea name="body" required rows="3" placeholder="说点什么"></textarea></label>
       <button class="btn gold" type="submit">发送</button>
     </form>
+    {% endif %}
     <script>
       var log = document.querySelector(".chat-log");
       if (log) log.scrollTop = log.scrollHeight;

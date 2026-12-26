@@ -4,11 +4,15 @@
 <section class="card">
   <div class="row">
     <h1>管理账号</h1>
-    <a class="btn" href="/me">返回我的</a>
+    <div class="actions">
+      <a class="btn{% if todo %} gold{% endif %}" href="/admin/review">审核和举报{% if todo %}（{{ todo }}）{% endif %}</a>
+      <a class="btn" href="/me">返回我的</a>
+    </div>
   </div>
-  <p class="muted">这里只显示编号、用户名和发帖数。密码和安全口令不会出现。停用后对方无法登录，已经发出的帖子和评论还在。</p>
+  <p class="muted">这里只显示编号、用户名和发帖数。密码和安全口令不会出现。停用后对方无法登录，已经发出的帖子和评论还在。禁言后还能登录和浏览，但不能发帖、评论和私信。</p>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
+  <div class="table-scroll">
   <table class="admin-table">
     <thead>
       <tr>
@@ -27,9 +31,20 @@
         <td>{{ account.username }}{% if account.role == 'admin' %} · 管理员{% endif %}</td>
         <td>{{ account.created_at | forum_when }}</td>
         <td>{{ account.post_count }}</td>
-        <td>{% if account.disabled %}已停用{% else %}使用中{% endif %}</td>
+        <td>{% if account.disabled %}已停用{% elif account.muted %}禁言中{% else %}使用中{% endif %}</td>
         <td>
           {% if account.role != 'admin' %}
+          <form method="post" action="/admin/users/{{ account.id }}/mute" class="mute-form">
+            {% if account.muted %}
+            <input type="hidden" name="days" value="0">
+            <button class="text-btn" type="submit">解除禁言</button>
+            {% else %}
+            <select name="days" aria-label="禁言时间">
+              {% for days, label in MUTE_CHOICES.items() %}<option value="{{ days }}">{{ label }}</option>{% endfor %}
+            </select>
+            <button class="text-btn" type="submit">禁言</button>
+            {% endif %}
+          </form>
           {% if account.disabled %}
           <form method="post" action="/admin/users/{{ account.id }}">
             <input type="hidden" name="disabled" value="0">
@@ -47,5 +62,6 @@
       {% endfor %}
     </tbody>
   </table>
+  </div>
 </section>
 {% endblock %}

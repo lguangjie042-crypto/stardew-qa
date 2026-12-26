@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from fastapi import Request
 
 from .db import connect
+from .moderation import screen
 
 AVATARS = [
     {"id": "farmer", "emoji": "👨‍🌾", "name": "农夫"},
@@ -78,6 +79,8 @@ def _name_error(username: str) -> str | None:
         return "用户名里不能有看不见的字符"
     if username.startswith("@") or username.isdigit():
         return "用户名不能以 @ 开头，也不能全是数字，免得和序号混淆"
+    if screen(username)[0]:
+        return "用户名里有不合适的词，请换一个"
     return None
 
 
@@ -125,7 +128,7 @@ def get_user_by_id(user_id: int):
     conn = connect()
     row = conn.execute(
         """
-        SELECT id, username, created_at, avatar, recovery_hash, recovery_ok, role,
+        SELECT id, username, created_at, avatar, recovery_hash, recovery_ok, role, muted_until,
                COALESCE(disabled, 0) AS disabled
         FROM users WHERE id=?
         """,

@@ -3,52 +3,18 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-os.environ.setdefault("SESSION_SECRET", "test-only-secret-test-only-secret-1234")
-
-from fastapi.testclient import TestClient
-
 from app import db, limits, main
+from tests.site_case import PASSWORD, RECOVERY, SiteCase
 
 ROOT = Path(__file__).resolve().parent.parent
-PASSWORD = "pass-word-1"
-RECOVERY = "口令-足够-长的"
 
 
-class PublicSafetyTest(unittest.TestCase):
-    """每个用例都用全新的临时库，不碰 data/app.db。"""
-
-    def setUp(self) -> None:
-        self._folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self._old_file = db._DB_FILE
-        db._DB_FILE = Path(self._folder.name) / "test.db"
-        db.init_db()
-
-    def tearDown(self) -> None:
-        db._DB_FILE = self._old_file
-        self._folder.cleanup()
-
-    def client(self, ip: str = "203.0.113.1") -> TestClient:
-        return TestClient(main.app, client=(ip, 50000), follow_redirects=False)
-
-    def register(self, client: TestClient, name: str, **extra):
-        data = {"username": name, "password": PASSWORD, "recovery": RECOVERY, **extra}
-        return client.post("/me/register", data=data)
-
-    def login(self, client: TestClient, name: str, password: str = PASSWORD, next: str = "/"):
-        return client.post("/me/login", data={"username": name, "password": password, "next": next})
-
-    def rows(self, sql: str, *args) -> list:
-        conn = db.connect()
-        found = conn.execute(sql, args).fetchall()
-        conn.close()
-        return found
-
+class PublicSafetyTest(SiteCase):
     # ---- 管理员和密钥 ----
 
     def test_second_user_named_sheldon_is_not_admin(self) -> None:
@@ -141,12 +107,15 @@ class PublicSafetyTest(unittest.TestCase):
     def test_posts_and_messages_are_limited(self) -> None:
         client = self.client()
         self.register(client, "小明同学")
-        self.register(self.client("203.0.113.2"), "小红同学")
+        other = self.client("203.0.113.2")
+        self.register(other, "小红同学")
         posts = [client.post("/forum/new", data={"title": "刷", "body": "屏"}).status_code for _ in range(6)]
         self.assertEqual(posts, [303] * 5 + [429])
-        chats = [client.post("/chat/2", data={"body": "在吗"}).status_code for _ in range(21)]
-        self.assertEqual(chats, [303] * 20 + [429])
-        self.assertEqual(len(self.rows("SELECT id FROM messages")), 20)
+        client.post("/chat/2", data={"body": "在吗"})
+        other.post("/chat/1", data={"body": "在"})
+        chats = [client.post("/chat/2", data={"body": "在吗"}).status_code for _ in range(20)]
+        self.assertEqual(chats, [303] * 19 + [429])
+        self.assertEqual(len(self.rows("SELECT id FROM messages WHERE sender_id=1")), 20)
 
     def test_ask_is_limited_for_guests_and_whole_site(self) -> None:
         reply = {"answer": "好", "sources": [], "mode": "off"}

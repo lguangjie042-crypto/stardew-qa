@@ -247,6 +247,7 @@
       body: body
     }).then(function (res) {
       return res.json().then(function (data) {
+        if (data && !data.ok && data.detail) showToast(data.detail);
         return !!(data && data.ok);
       }, function () { return false; });
     }, function () { return false; });

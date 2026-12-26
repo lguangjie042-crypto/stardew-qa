@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}审核和举报 · 星露谷问答社{% endblock %}
+{% block content %}
+<section class="card">
+  <div class="row">
+    <h1>审核和举报</h1>
+    <a class="btn" href="/admin">管理账号</a>
+  </div>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
+</section>
+<section class="card">
+  <h2>待审核（{{ waiting|length }}）</h2>
+  <p class="muted">这些内容碰到了敏感词，现在只有作者和管理员看得到。</p>
+  {% for item in waiting %}
+  <div class="review-item">
+    <p>
+      <strong>{{ KIND_NAMES[item.kind] }}</strong> · {{ item.name }}
+      {% if item.user_id %}<a class="handle" href="/u/{{ '%04d'|format(item.user_id) }}">{{ user_handle(item.user_id) }}</a>{% endif %}
+      · <span class="muted">{{ item.created_at | forum_when }}</span>
+      {% if item.word %}· 碰到「{{ item.word }}」{% endif %}
+    </p>
+    <blockquote class="quoted">{{ item.body }}</blockquote>
+    <form method="post" action="/admin/pending/{{ item.kind }}/{{ item.id }}" class="actions">
+      <button class="btn gold" type="submit" name="act" value="pass">公开</button>
+      <button class="btn" type="submit" name="act" value="reject" onclick="return confirm('删除这条内容？删除后不能恢复。');">删除</button>
+      <a href="/forum/{{ item.post_id }}">查看原帖</a>
+    </form>
+  </div>
+  {% else %}
+  <p class="muted">没有待审核的内容。</p>
+  {% endfor %}
+</section>
+<section class="card">
+  <h2>举报（{{ reported|length }}）</h2>
+  {% for item in reported %}
+  <div class="review-item">
+    <p>
+      <strong>{{ KIND_NAMES[item.kind] }}</strong> · {{ item.target_name or '没有账号的作者' }}
+      {% if item.target_user_id %}<a class="handle" href="/u/{{ '%04d'|format(item.target_user_id) }}">{{ user_handle(item.target_user_id) }}</a>{% endif %}
+      · {{ item.reports|length }} 人举报
+      {% if item.gone %}· <span class="muted">原内容已删除，下面是举报时的内容</span>{% endif %}
+    </p>
+    <blockquote class="quoted">{{ item.body }}</blockquote>
+    <ul class="muted">
+      {% for r in item.reports %}
+      <li>{{ r.reporter }}：{{ r.reason }}{% if r.note %}，{{ r.note }}{% endif %}（{{ r.created_at | forum_when }}）</li>
+      {% endfor %}
+    </ul>
+    <form method="post" action="/admin/reports/{{ item.kind }}/{{ item.target_id }}" class="actions">
+      {% if not item.gone %}<label class="check"><input type="checkbox" name="remove" value="1"> 删除内容</label>{% endif %}
+      {% if item.target_user_id and item.target_role != 'admin' %}
+      <select name="mute" aria-label="禁言时间">
+        <option value="">不禁言</option>
+        {% for days, label in MUTE_CHOICES.items() %}<option value="{{ days }}">禁言{{ label }}</option>{% endfor %}
+      </select>
+      {% endif %}
+      <button class="btn gold" type="submit" name="act" value="punish">处理</button>
+      <button class="btn" type="submit" name="act" value="ignore">没有违规</button>
+      {% if item.kind != 'message' and item.post_id and not item.gone %}<a href="/forum/{{ item.post_id }}">查看原帖</a>{% endif %}
+    </form>
+  </div>
+  {% else %}
+  <p class="muted">没有待处理的举报。</p>
+  {% endfor %}
+</section>
+{% if done %}
+<section class="card">
+  <h2>最近处理</h2>
+  <ul class="list">
+    {% for item in done %}
+    <li><span>{{ KIND_NAMES[item.kind] }} · {{ item.target_name or '没有账号的作者' }} · {{ item.body | excerpt(40) }}</span><span class="muted">{{ item.result }} · {{ item.handler }} · {{ item.handled_at | forum_when }}</span></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

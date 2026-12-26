@@ -35,8 +35,9 @@ from .auth import (
     user_handle,
 )
 from .db import connect, init_db
-from . import limits
+from . import limits, moderation
 from .limits import RateLimited
+from .moderation import Refused
 from .catalog import CATEGORY_ORDER, SECTIONS
 from .rag import (
     chat_model_name,
@@ -75,6 +76,8 @@ templates.env.globals["avatar_emoji"] = avatar_emoji
 templates.env.globals["AVATARS"] = AVATARS
 templates.env.globals["user_handle"] = user_handle
 templates.env.globals["mentionize"] = mentionize
+templates.env.globals["KIND_NAMES"] = moderation.KIND_NAMES
+templates.env.globals["MUTE_CHOICES"] = moderation.MUTE_CHOICES
 
 
 def forum_when(value: str) -> str:
@@ -168,6 +171,7 @@ def ctx(request: Request, **extra):
         "last_sync": last_sync(),
         "user": user,
         "is_admin": is_admin(user),
+        "muted": moderation.muted_text(user),
         "categories": CATEGORY_ORDER,
         "path": request.url.path,
         "ncm_tracks": ncm_track_urls(),
@@ -183,6 +187,15 @@ def rate_limited(request: Request, error: RateLimited):
         return JSONResponse({"ok": False, "detail": error.message}, status_code=429, headers=headers)
     return templates.TemplateResponse(
         request, "limited.html", ctx(request, message=error.message), status_code=429, headers=headers
+    )
+
+
+@app.exception_handler(Refused)
+def refused(request: Request, error: Refused):
+    if wants_stay(request):
+        return JSONResponse({"ok": False, "detail": error.message}, status_code=403)
+    return templates.TemplateResponse(
+        request, "refused.html", ctx(request, message=error.message, text=error.text), status_code=403
     )
 
 
@@ -227,7 +240,7 @@ def owns(user, owner_id) -> bool:
 def cabinet(user_id: int):
     conn = connect()
     posts = conn.execute(
-        "SELECT id, title, created_at FROM posts WHERE user_id=? ORDER BY id DESC",
+        "SELECT id, title, created_at, pending FROM posts WHERE user_id=? ORDER BY id DESC",
         (user_id,),
     ).fetchall()
     favorites = conn.execute(
@@ -381,15 +394,16 @@ def forum_posts(conn, viewer_id: int | None, date: str, author: str, content: st
         )
         params.extend([viewer_id, viewer_id])
     sql = f"""
-        SELECT p.id, p.nickname, p.title, p.body, p.created_at, p.user_id,
+        SELECT p.id, p.nickname, p.title, p.body, p.created_at, p.user_id, p.pending,
                COALESCE(u.username, p.nickname) AS username,
                COALESCE(u.avatar, 'farmer') AS avatar,
-               (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments,
+               (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.pending=0) AS comments,
                {liked}
         FROM posts p
         LEFT JOIN users u ON u.id = p.user_id
-        WHERE 1=1
+        WHERE (p.pending=0 OR p.user_id=?)
     """
+    params.append(viewer_id or 0)
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", date or ""):
         sql += " AND substr(p.created_at, 1, 10) = ?"
         params.append(date)
@@ -458,16 +472,28 @@ def forum_create(request: Request, title: str = Form(...), body: str = Form(...)
     body = body.strip()[:4000]
     if not title or not body:
         return RedirectResponse("/forum/new", status_code=303)
+    text = f"{title}\n{body}"
+    moderation.refuse_muted(user, text)
+    pending = moderation.refuse_blocked_words(text)
     limits.hit("post", user["id"], "发帖太频繁了，")
     conn = connect()
     conn.execute(
-        "INSERT INTO posts(user_id, nickname, title, body, created_at) VALUES (?, ?, ?, ?, ?)",
-        (user["id"], user["username"], title, body, now_iso()),
+        "INSERT INTO posts(user_id, nickname, title, body, created_at, pending) VALUES (?, ?, ?, ?, ?, ?)",
+        (user["id"], user["username"], title, body, now_iso(), int(pending)),
     )
     conn.commit()
     post_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
     conn.close()
     return RedirectResponse(f"/forum/{post_id}", status_code=303)
+
+
+def visible_post(conn, post_id: int, user):
+    """帖子不存在，或还在审核又不是作者和管理员，都当作没有。出错时会关掉 conn。"""
+    row = conn.execute("SELECT id, title, user_id, pending FROM posts WHERE id=?", (post_id,)).fetchone()
+    if not row or (row["pending"] and not is_admin(user) and not owns(user, row["user_id"])):
+        conn.close()
+        raise HTTPException(404, "帖子不存在")
+    return row
 
 
 def load_post(conn, post_id: int, viewer_id: int | None):
@@ -497,10 +523,8 @@ def load_post(conn, post_id: int, viewer_id: int | None):
 def forum_post(request: Request, post_id: int, thread: int = 0, shared: str = "", back: str = ""):
     user = current_user(request)
     conn = connect()
+    visible_post(conn, post_id, user)
     post = load_post(conn, post_id, user["id"] if user else None)
-    if not post:
-        conn.close()
-        raise HTTPException(404, "帖子不存在")
     back_url = back if back.startswith("/") and not back.startswith("//") else ""
     comments = conn.execute(
         """
@@ -508,10 +532,10 @@ def forum_post(request: Request, post_id: int, thread: int = 0, shared: str = ""
                COALESCE(u.avatar, 'farmer') AS avatar
         FROM comments c
         LEFT JOIN users u ON u.id = c.user_id
-        WHERE c.post_id=?
+        WHERE c.post_id=? AND (c.pending=0 OR c.user_id=? OR ?)
         ORDER BY c.id
         """,
-        (post_id,),
+        (post_id, user["id"] if user else 0, int(is_admin(user))),
     ).fetchall()
     peers = chat_peers(conn, user["id"]) if user else []
     conn.close()
@@ -537,9 +561,7 @@ def toggle_like(request: Request, post_id: int, next: str = Form("/forum")):
         return redirect
     user = current_user(request)
     conn = connect()
-    if not conn.execute("SELECT id FROM posts WHERE id=?", (post_id,)).fetchone():
-        conn.close()
-        raise HTTPException(404, "帖子不存在")
+    visible_post(conn, post_id, user)
     existing = conn.execute(
         "SELECT 1 FROM post_likes WHERE user_id=? AND post_id=?",
         (user["id"], post_id),
@@ -563,9 +585,7 @@ def toggle_save(request: Request, post_id: int, next: str = Form("/forum")):
         return redirect
     user = current_user(request)
     conn = connect()
-    if not conn.execute("SELECT id FROM posts WHERE id=?", (post_id,)).fetchone():
-        conn.close()
-        raise HTTPException(404, "帖子不存在")
+    visible_post(conn, post_id, user)
     existing = conn.execute(
         "SELECT 1 FROM post_saves WHERE user_id=? AND post_id=?",
         (user["id"], post_id),
@@ -595,10 +615,7 @@ def share_post(request: Request, post_id: int, to: int = Form(...), next: str = 
             return JSONResponse({"ok": False})
         return RedirectResponse(safe_next(next, "/forum"), status_code=303)
     conn = connect()
-    post = conn.execute("SELECT id, title FROM posts WHERE id=?", (post_id,)).fetchone()
-    if not post:
-        conn.close()
-        raise HTTPException(404, "帖子不存在")
+    post = visible_post(conn, post_id, user)
     peer = conn.execute("SELECT id FROM users WHERE id=?", (to,)).fetchone()
     talked = conn.execute(
         """
@@ -607,23 +624,12 @@ def share_post(request: Request, post_id: int, to: int = Form(...), next: str = 
         """,
         (user["id"], to, to, user["id"]),
     ).fetchone()
-    sent = False
-    if peer and talked:
-        try:
-            limits.hit("message", user["id"], "私信发得太频繁了，")
-        except RateLimited:
-            conn.close()
-            raise
-        conn.execute(
-            """
-            INSERT INTO messages(sender_id, recipient_id, body, post_id, created_at, seen)
-            VALUES (?, ?, ?, ?, ?, 0)
-            """,
-            (user["id"], to, f"分享帖子：{post['title']}", post_id, now_iso()),
-        )
-        conn.commit()
-        sent = True
     conn.close()
+    sent = bool(peer and talked)
+    if sent:
+        if post["pending"]:
+            raise Refused("这篇帖子还在审核，通过后才能分享。")
+        send_message(user, to, f"分享帖子：{post['title']}", post_id)
     if stay:
         return JSONResponse({"ok": sent})
     dest = safe_next(next, f"/forum/{post_id}")
@@ -647,20 +653,20 @@ def add_comment(
     body = body.strip()[:1200]
     if not body:
         return RedirectResponse(f"/forum/{post_id}", status_code=303)
+    moderation.refuse_muted(user, body)
+    pending = moderation.refuse_blocked_words(body)
     limits.hit("comment", user["id"], "评论太频繁了，")
     parent = int(parent_id) if parent_id.isdigit() else None
     original = body
     matched = REPLY_MARK.match(body)
     conn = connect()
-    if not conn.execute("SELECT id FROM posts WHERE id=?", (post_id,)).fetchone():
-        conn.close()
-        raise HTTPException(404, "帖子不存在")
+    visible_post(conn, post_id, user)
     if parent is None and matched:
         target_name = matched.group(1).strip()
         hit = conn.execute(
             """
             SELECT id FROM comments
-            WHERE post_id=? AND nickname=?
+            WHERE post_id=? AND nickname=? AND pending=0
             ORDER BY id DESC LIMIT 1
             """,
             (post_id, target_name),
@@ -671,11 +677,14 @@ def add_comment(
         else:
             body = original
     if parent is not None:
-        owns = conn.execute(
-            "SELECT id FROM comments WHERE id=? AND post_id=?",
+        found = conn.execute(
+            "SELECT id, pending FROM comments WHERE id=? AND post_id=?",
             (parent, post_id),
         ).fetchone()
-        if not owns:
+        if found and found["pending"]:
+            conn.close()
+            raise Refused("这条评论还在审核，通过后才能回复。", original)
+        if not found:
             parent = None
             body = original
     if not body:
@@ -683,10 +692,10 @@ def add_comment(
         return RedirectResponse(f"/forum/{post_id}", status_code=303)
     conn.execute(
         """
-        INSERT INTO comments(post_id, user_id, nickname, body, created_at, parent_id)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO comments(post_id, user_id, nickname, body, created_at, parent_id, pending)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
-        (post_id, user["id"], user["username"], body, now_iso(), parent),
+        (post_id, user["id"], user["username"], body, now_iso(), parent, int(pending)),
     )
     conn.commit()
     new_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
@@ -724,6 +733,11 @@ def delete_comment_tree(conn, post_id: int, comment_id: int) -> bool:
     return True
 
 
+def delete_post(conn, post_id: int) -> None:
+    conn.execute("UPDATE messages SET post_id=NULL WHERE post_id=?", (post_id,))
+    conn.execute("DELETE FROM posts WHERE id=?", (post_id,))
+
+
 @app.post("/forum/{post_id}/delete")
 def remove_post(request: Request, post_id: int, next: str = Form("")):
     stay = wants_stay(request)
@@ -742,8 +756,7 @@ def remove_post(request: Request, post_id: int, next: str = Form("")):
         if stay:
             return JSONResponse({"ok": False})
         return RedirectResponse(f"/forum/{post_id}", status_code=303)
-    conn.execute("UPDATE messages SET post_id=NULL WHERE post_id=?", (post_id,))
-    conn.execute("DELETE FROM posts WHERE id=?", (post_id,))
+    delete_post(conn, post_id)
     conn.commit()
     conn.close()
     if stay:
@@ -818,8 +831,11 @@ def me_page(
     user = current_user(request)
     posts, favorites = cabinet(user["id"]) if user else ([], [])
     share_peers = []
+    todo = 0
     if user:
         conn = connect()
+        if is_admin(user):
+            todo = moderation.todo_count(conn)
         share_peers = [
             {
                 "id": int(row["id"]),
@@ -842,6 +858,7 @@ def me_page(
             deleted=deleted == "1",
             shared=shared == "1",
             share_peers=share_peers,
+            todo=todo,
         ),
     )
 
@@ -922,17 +939,236 @@ def admin_page(request: Request, error: str = "", notice: str = ""):
     accounts = conn.execute(
         """
         SELECT u.id, u.username, u.created_at, u.role,
-               COALESCE(u.disabled, 0) AS disabled,
+               COALESCE(u.disabled, 0) AS disabled, u.muted_until,
                (SELECT COUNT(*) FROM posts p WHERE p.user_id = u.id) AS post_count
         FROM users u
         ORDER BY u.id
         """
     ).fetchall()
+    todo = moderation.todo_count(conn)
     conn.close()
+    accounts = [{**dict(row), "muted": bool(moderation.muted_text(row))} for row in accounts]
     return templates.TemplateResponse(
         "admin.html",
-        ctx(request, accounts=accounts, error=error, notice=notice),
+        ctx(request, accounts=accounts, todo=todo, error=error, notice=notice),
     )
+
+
+def admin_back(path: str, **said: str) -> RedirectResponse:
+    query = "&".join(f"{key}={quote(value)}" for key, value in said.items())
+    return RedirectResponse(f"{path}?{query}", status_code=303)
+
+
+@app.post("/admin/users/{user_id}/mute")
+def admin_mute(request: Request, user_id: int, days: str = Form(...)):
+    _user, redirect = require_admin(request, "/admin")
+    if redirect:
+        return redirect
+    if days != "0" and days not in moderation.MUTE_CHOICES:
+        return admin_back("/admin", error="参数不对")
+    conn = connect()
+    target = conn.execute("SELECT username, role FROM users WHERE id=?", (user_id,)).fetchone()
+    if not target or target["role"] == "admin":
+        conn.close()
+        return admin_back("/admin", error="不能禁言管理员" if target else "账号不存在")
+    until = "" if days == "0" else moderation.mute_end(days)
+    conn.execute("UPDATE users SET muted_until=? WHERE id=?", (until, user_id))
+    conn.commit()
+    conn.close()
+    said = f"已禁言 {target['username']}：{moderation.MUTE_CHOICES[days]}" if until else f"已解除 {target['username']} 的禁言"
+    return admin_back("/admin", notice=said)
+
+
+@app.get("/admin/review")
+def admin_review(request: Request, error: str = "", notice: str = ""):
+    _user, redirect = require_admin(request, "/admin/review")
+    if redirect:
+        return redirect
+    conn = connect()
+    waiting = moderation.pending_items(conn)
+    reported = moderation.open_reports(conn)
+    done = conn.execute(
+        """
+        SELECT r.kind, r.body, r.result, r.handled_at, t.username AS target_name, h.username AS handler
+        FROM reports r
+        LEFT JOIN users t ON t.id = r.target_user_id
+        LEFT JOIN users h ON h.id = r.handled_by
+        WHERE r.handled_at IS NOT NULL
+        GROUP BY r.kind, r.target_id, r.handled_at
+        ORDER BY r.handled_at DESC, r.id DESC LIMIT 20
+        """
+    ).fetchall()
+    conn.close()
+    return templates.TemplateResponse(
+        "review.html",
+        ctx(request, waiting=waiting, reported=reported, done=done, error=error, notice=notice),
+    )
+
+
+def remove_target(conn, kind: str, target_id: int) -> None:
+    if kind == "post":
+        delete_post(conn, target_id)
+    elif kind == "message":
+        conn.execute("DELETE FROM messages WHERE id=?", (target_id,))
+    else:
+        row = conn.execute("SELECT post_id FROM comments WHERE id=?", (target_id,)).fetchone()
+        if row:
+            delete_comment_tree(conn, row["post_id"], target_id)
+
+
+@app.post("/admin/pending/{kind}/{target_id}")
+def admin_pending(request: Request, kind: str, target_id: int, act: str = Form(...)):
+    _user, redirect = require_admin(request, "/admin/review")
+    if redirect:
+        return redirect
+    table = {"post": "posts", "comment": "comments"}.get(kind)
+    if not table or act not in ("pass", "reject"):
+        return admin_back("/admin/review", error="参数不对")
+    conn = connect()
+    if not conn.execute(f"SELECT 1 FROM {table} WHERE id=? AND pending=1", (target_id,)).fetchone():
+        conn.close()
+        return admin_back("/admin/review", error="这条已经处理过，或作者自己删掉了")
+    if act == "pass":
+        # 时间改成公开的时刻，被回复的人才会收到未读提醒。
+        conn.execute(f"UPDATE {table} SET pending=0, created_at=? WHERE id=?", (now_iso(), target_id))
+    else:
+        remove_target(conn, kind, target_id)
+    conn.commit()
+    conn.close()
+    return admin_back("/admin/review", notice="已公开" if act == "pass" else "已删除")
+
+
+@app.post("/admin/reports/{kind}/{target_id}")
+def admin_report(
+    request: Request,
+    kind: str,
+    target_id: int,
+    act: str = Form(...),
+    remove: str = Form(""),
+    mute: str = Form(""),
+):
+    user, redirect = require_admin(request, "/admin/review")
+    if redirect:
+        return redirect
+    if act not in ("ignore", "punish") or (mute and mute not in moderation.MUTE_CHOICES):
+        return admin_back("/admin/review", error="参数不对")
+    if act == "punish" and not remove and not mute:
+        return admin_back("/admin/review", error="请先勾选删除内容，或选择禁言时间")
+    conn = connect()
+    row = conn.execute(
+        """
+        SELECT r.target_user_id, u.role FROM reports r LEFT JOIN users u ON u.id = r.target_user_id
+        WHERE r.kind=? AND r.target_id=? AND r.handled_at IS NULL
+        """,
+        (kind, target_id),
+    ).fetchone()
+    if not row:
+        conn.close()
+        return admin_back("/admin/review", error="这条举报已经处理过")
+    result = "没有违规"
+    if act == "punish":
+        if mute and (not row["target_user_id"] or row["role"] == "admin"):
+            conn.close()
+            return admin_back("/admin/review", error="不能禁言管理员或没有账号的作者")
+        steps = []
+        if remove:
+            remove_target(conn, kind, target_id)
+            steps.append("删除内容")
+        if mute:
+            conn.execute(
+                "UPDATE users SET muted_until=? WHERE id=?",
+                (moderation.mute_end(mute), row["target_user_id"]),
+            )
+            steps.append(f"禁言{moderation.MUTE_CHOICES[mute]}")
+        result = "，".join(steps)
+    conn.execute(
+        """
+        UPDATE reports SET result=?, handled_by=?, handled_at=?
+        WHERE kind=? AND target_id=? AND handled_at IS NULL
+        """,
+        (result, user["id"], now_iso(), kind, target_id),
+    )
+    conn.commit()
+    conn.close()
+    return admin_back("/admin/review", notice=f"已处理：{result}")
+
+
+@app.get("/report")
+def report_page(request: Request, kind: str, id: int, back: str = "/forum"):
+    back = safe_next(back, "/forum")
+    redirect = login_required(request, f"/report?kind={quote(kind)}&id={id}&back={quote(back, safe='')}")
+    if redirect:
+        return redirect
+    conn = connect()
+    target = moderation.report_target(conn, kind, id, current_user(request)["id"])
+    conn.close()
+    if not target:
+        raise HTTPException(404, "没有可以举报的内容")
+    return templates.TemplateResponse(
+        "report.html",
+        ctx(request, kind=kind, target=target, back=back, reasons=moderation.REPORT_REASONS),
+    )
+
+
+@app.post("/report")
+def report_send(
+    request: Request,
+    kind: str = Form(...),
+    id: int = Form(...),
+    reason: str = Form(...),
+    note: str = Form(""),
+    back: str = Form("/forum"),
+):
+    back = safe_next(back, "/forum")
+    redirect = login_required(request, back)
+    if redirect:
+        return redirect
+    user = current_user(request)
+    if reason not in moderation.REPORT_REASONS:
+        raise HTTPException(400, "请选择举报原因")
+    limits.hit("report", user["id"], "今天举报的次数太多了，")
+    conn = connect()
+    target = moderation.report_target(conn, kind, id, user["id"])
+    if not target:
+        conn.close()
+        raise HTTPException(404, "没有可以举报的内容")
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO reports(
+            reporter_id, kind, target_id, target_user_id, post_id, body, reason, note, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            user["id"], kind, id, target["user_id"], target["post_id"],
+            target["body"], reason, note.strip()[:200], now_iso(),
+        ),
+    )
+    conn.commit()
+    conn.close()
+    return templates.TemplateResponse("report.html", ctx(request, done=True, back=back))
+
+
+@app.post("/u/{user_id}/block")
+def block_user(request: Request, user_id: int, on: int = Form(...), next: str = Form("")):
+    back = safe_next(next, f"/u/{user_id:04d}")
+    redirect = login_required(request, back)
+    if redirect:
+        return redirect
+    user = current_user(request)
+    conn = connect()
+    if user_id == user["id"] or not conn.execute("SELECT 1 FROM users WHERE id=?", (user_id,)).fetchone():
+        conn.close()
+        raise HTTPException(404, "没有这个账号")
+    if on:
+        conn.execute(
+            "INSERT OR IGNORE INTO blocks(user_id, blocked_id, created_at) VALUES (?, ?, ?)",
+            (user["id"], user_id, now_iso()),
+        )
+    else:
+        conn.execute("DELETE FROM blocks WHERE user_id=? AND blocked_id=?", (user["id"], user_id))
+    conn.commit()
+    conn.close()
+    return RedirectResponse(back, status_code=303)
 
 
 @app.post("/admin/users/{user_id}")
@@ -975,9 +1211,19 @@ def me_settings(request: Request, error: str = "", notice: str = ""):
     redirect = login_required(request, "/me/settings")
     if redirect:
         return redirect
+    conn = connect()
+    blocked = conn.execute(
+        """
+        SELECT u.id, u.username, COALESCE(u.avatar, 'farmer') AS avatar
+        FROM blocks b JOIN users u ON u.id = b.blocked_id
+        WHERE b.user_id=? ORDER BY b.created_at DESC
+        """,
+        (current_user(request)["id"],),
+    ).fetchall()
+    conn.close()
     return templates.TemplateResponse(
         "settings.html",
-        ctx(request, error=error, notice=notice),
+        ctx(request, error=error, notice=notice, blocked=blocked),
     )
 
 
@@ -998,15 +1244,18 @@ def public_profile(request: Request, tag: str):
     user = get_user_by_handle(tag)
     if not user:
         raise HTTPException(404, "没有这个账号")
+    viewer = current_user(request)
+    viewer_id = viewer["id"] if viewer else 0
     conn = connect()
     posts = conn.execute(
-        "SELECT id, title, created_at FROM posts WHERE user_id=? ORDER BY id DESC",
-        (user["id"],),
+        "SELECT id, title, created_at, pending FROM posts WHERE user_id=? AND (pending=0 OR user_id=?) ORDER BY id DESC",
+        (user["id"], viewer_id),
     ).fetchall()
+    blocked = moderation.has_blocked(conn, viewer_id, user["id"])
     conn.close()
     return templates.TemplateResponse(
         "profile.html",
-        ctx(request, profile=user, posts=posts),
+        ctx(request, profile=user, posts=posts, blocked=blocked),
     )
 
 
@@ -1023,10 +1272,11 @@ def activity_notices(conn, user_id: int):
         JOIN posts p ON p.id = c.post_id
         LEFT JOIN users u ON u.id = c.user_id
         LEFT JOIN comments parent ON parent.id = c.parent_id
-        WHERE c.user_id IS NULL OR c.user_id != ?
+        WHERE (c.user_id IS NULL OR c.user_id != ?) AND c.pending=0 AND p.pending=0
+          AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id=? AND b.blocked_id=c.user_id)
         ORDER BY c.id DESC
         """,
-        (user_id,),
+        (user_id, user_id),
     ).fetchall()
     items = []
     for row in comments:
@@ -1056,10 +1306,11 @@ def activity_notices(conn, user_id: int):
                COALESCE(u.avatar, 'farmer') AS avatar
         FROM posts p
         LEFT JOIN users u ON u.id = p.user_id
-        WHERE p.user_id IS NULL OR p.user_id != ?
+        WHERE (p.user_id IS NULL OR p.user_id != ?) AND p.pending=0
+          AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id=? AND b.blocked_id=p.user_id)
         ORDER BY p.id DESC
         """,
-        (user_id,),
+        (user_id, user_id),
     ).fetchall()
     for row in posts:
         if not mention.search(row["body"] or ""):
@@ -1118,9 +1369,10 @@ def like_notices(conn, user_id: int):
         JOIN posts p ON p.id = l.post_id
         JOIN users u ON u.id = l.user_id
         WHERE p.user_id = ? AND l.user_id != ?
+          AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.user_id=? AND b.blocked_id=l.user_id)
         ORDER BY l.created_at DESC
         """,
-        (user_id, user_id),
+        (user_id, user_id, user_id),
     ).fetchall()
     return [
         {
@@ -1258,11 +1510,41 @@ def chat_thread(request: Request, peer_id: int):
     threads = conversations(conn, user["id"])
     unread = notices_unread(conn, user["id"])
     liked = likes_unread(conn, user["id"])
+    chat_note = moderation.muted_text(user) or moderation.chat_state(conn, user, peer_id)[0]
+    blocked = moderation.has_blocked(conn, user["id"], peer_id)
     conn.close()
     return templates.TemplateResponse(
         "chat.html",
-        ctx(request, threads=threads, peer=peer, messages=messages, unread=unread, likes_unread=liked),
+        ctx(
+            request, threads=threads, peer=peer, messages=messages, unread=unread, likes_unread=liked,
+            chat_note=chat_note, blocked=blocked,
+        ),
     )
+
+
+def send_message(user, peer_id: int, body: str, post_id: int | None = None) -> None:
+    """所有私信都从这里发出：禁言、拉黑、陌生人限制、敏感词和次数都在这里检查。"""
+    moderation.refuse_muted(user, body)
+    conn = connect()
+    try:
+        stranger = moderation.refuse_chat(conn, user, peer_id, body)
+        moderation.refuse_blocked_words(body)
+        if stranger:
+            limits.hit("stranger", user["id"], "今天主动私信的陌生人太多了，")
+        limits.hit("message", user["id"], "私信发得太频繁了，")
+        # 锁住再查一遍，同时发来的几条也只会成功一条。
+        conn.execute("BEGIN IMMEDIATE")
+        moderation.refuse_chat(conn, user, peer_id, body)
+        conn.execute(
+            """
+            INSERT INTO messages(sender_id, recipient_id, body, post_id, created_at, seen)
+            VALUES (?, ?, ?, ?, ?, 0)
+            """,
+            (user["id"], peer_id, body, post_id, now_iso()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 @app.post("/chat/{peer_id}")
@@ -1279,20 +1561,8 @@ def chat_send(request: Request, peer_id: int, body: str = Form(...)):
     if not peer:
         conn.close()
         raise HTTPException(404, "没有这个账号")
-    try:
-        limits.hit("message", user["id"], "私信发得太频繁了，")
-    except RateLimited:
-        conn.close()
-        raise
-    conn.execute(
-        """
-        INSERT INTO messages(sender_id, recipient_id, body, post_id, created_at, seen)
-        VALUES (?, ?, ?, NULL, ?, 0)
-        """,
-        (user["id"], peer_id, body, now_iso()),
-    )
-    conn.commit()
     conn.close()
+    send_message(user, peer_id, body)
     return RedirectResponse(f"/chat/{peer_id}", status_code=303)
 
 

@@ -25,11 +25,12 @@
     <a class="gear" href="/me/settings" title="账号设置"><img src="/static/gear.png?v=2" alt="设置"></a>
   </div>
   <div class="profile-actions">
-    {% if is_admin %}<a class="btn" href="/admin">管理账号</a>{% endif %}
+    {% if is_admin %}<a class="btn" href="/admin">管理账号</a><a class="btn{% if todo %} gold{% endif %}" href="/admin/review">审核和举报{% if todo %}（{{ todo }}）{% endif %}</a>{% endif %}
     <form action="/me/logout" method="post"><button class="btn" type="submit">退出</button></form>
   </div>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
+  {% if muted %}<p class="error">{{ muted }}</p>{% endif %}
   {% if user and not user.recovery_ok %}<p class="error">{% if user.recovery_hash %}你的安全口令可能太短，容易被人猜中，请<a href="/me/settings#recovery">换成至少 8 位的</a>。{% else %}你还没有设置安全口令，忘记密码就找不回账号，请<a href="/me/settings#recovery">现在设置</a>。{% endif %}</p>{% endif %}
 </section>
 <script id="share-peers" type="application/json">{{ share_peers | tojson }}</script>
@@ -51,7 +52,7 @@
   </div>
   <ul class="list">
     {% for p in posts %}
-    <li {{ own_mine(p.id) }}><a href="/forum/{{ p.id }}">{{ p.title }}</a><span class="muted">{{ p.created_at | forum_when }}</span></li>
+    <li {{ own_mine(p.id) }}><a href="/forum/{{ p.id }}">{{ p.title }}</a>{% if p.pending %} <span class="pending-tag">审核中</span>{% endif %}<span class="muted">{{ p.created_at | forum_when }}</span></li>
     {% else %}
     <li>还没有发过帖。</li>
     {% endfor %}

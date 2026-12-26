@@ -240,7 +240,7 @@
     const log = main.querySelector(".chat-log");
     if (narrow && log) log.scrollTop = log.scrollHeight;
     else {
-      const composer = main.querySelector(".chat-pane form");
+      const composer = main.querySelector(".chat-pane form.stack");
       if (composer) composer.scrollIntoView({ block: "end" });
     }
     const box = main.querySelector('.chat-pane textarea[name="body"]');

@@ -183,6 +183,31 @@ def init_db() -> None:
         );
         CREATE INDEX IF NOT EXISTS rate_hits_who ON rate_hits(scope, who, at);
         CREATE INDEX IF NOT EXISTS rate_hits_at ON rate_hits(at);
+
+        CREATE TABLE IF NOT EXISTS blocks (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, blocked_id)
+        );
+
+        -- body 是举报那一刻的内容，对方事后删掉也还能处理。
+        CREATE TABLE IF NOT EXISTS reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            reporter_id INTEGER NOT NULL REFERENCES users(id),
+            kind TEXT NOT NULL,
+            target_id INTEGER NOT NULL,
+            target_user_id INTEGER REFERENCES users(id),
+            post_id INTEGER,
+            body TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            result TEXT NOT NULL DEFAULT '',
+            handled_by INTEGER REFERENCES users(id),
+            handled_at TEXT,
+            UNIQUE (reporter_id, kind, target_id)
+        );
         """
     )
     wiki_cols = [row[1] for row in conn.execute("PRAGMA table_info(wiki_pages)")]
@@ -207,14 +232,21 @@ def init_db() -> None:
     if "recovery_ok" not in user_cols:
         # 1 表示安全口令是按现在的长度要求设的；老账号为 0，页面上会提醒更换。
         conn.execute("ALTER TABLE users ADD COLUMN recovery_ok INTEGER NOT NULL DEFAULT 0")
+    if "muted_until" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN muted_until TEXT NOT NULL DEFAULT ''")
     post_cols = [row[1] for row in conn.execute("PRAGMA table_info(posts)")]
     if "user_id" not in post_cols:
         conn.execute("ALTER TABLE posts ADD COLUMN user_id INTEGER")
+    if "pending" not in post_cols:
+        # 1 表示等管理员审核，只有作者和管理员看得到。
+        conn.execute("ALTER TABLE posts ADD COLUMN pending INTEGER NOT NULL DEFAULT 0")
     comment_cols = [row[1] for row in conn.execute("PRAGMA table_info(comments)")]
     if "user_id" not in comment_cols:
         conn.execute("ALTER TABLE comments ADD COLUMN user_id INTEGER")
     if "parent_id" not in comment_cols:
         conn.execute("ALTER TABLE comments ADD COLUMN parent_id INTEGER")
+    if "pending" not in comment_cols:
+        conn.execute("ALTER TABLE comments ADD COLUMN pending INTEGER NOT NULL DEFAULT 0")
     message_cols = [row[1] for row in conn.execute("PRAGMA table_info(messages)")]
     if "seen" not in message_cols:
         conn.execute("ALTER TABLE messages ADD COLUMN seen INTEGER NOT NULL DEFAULT 1")

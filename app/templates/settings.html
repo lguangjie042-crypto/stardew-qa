@@ -33,4 +33,21 @@
     <button class="btn gold" type="submit">保存口令</button>
   </form>
 </section>
+<section class="card">
+  <h2>已拉黑的人</h2>
+  <ul class="list">
+    {% for b in blocked %}
+    <li>
+      <a href="/u/{{ '%04d'|format(b.id) }}">{{ avatar_emoji(b.avatar) }} {{ b.username }}</a>
+      <form method="post" action="/u/{{ b.id }}/block">
+        <input type="hidden" name="on" value="0">
+        <input type="hidden" name="next" value="/me/settings">
+        <button class="text-btn" type="submit">解除拉黑</button>
+      </form>
+    </li>
+    {% else %}
+    <li>没有拉黑任何人。</li>
+    {% endfor %}
+  </ul>
+</section>
 {% endblock %}
