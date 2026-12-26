@@ -5,8 +5,9 @@ import re
 from .db import connect
 from .wiki import _cell_text, _headed_tables, _row_cells, _table_records, html_to_text
 
-STRUCTURE_VERSION = "v4"
+STRUCTURE_VERSION = "v5"
 
+LEAD_HEADING = "简介"
 _SKIP_QA_HEADINGS = {
     "目录",
     "历史",
@@ -159,9 +160,37 @@ def _names_from_text(text: str) -> list[str]:
     return names
 
 
+def _without_tables(html: str) -> str:
+    kept: list[str] = []
+    depth = last = 0
+    for match in re.finditer(r"<(/?)table\b[^>]*>", html, flags=re.I):
+        if depth == 0:
+            kept.append(html[last : match.start()])
+        depth = max(0, depth - 1) if match.group(1) else depth + 1
+        last = match.end()
+    if depth == 0:
+        kept.append(html[last:])
+    return "".join(kept)
+
+
+def _lead_text(html: str) -> str:
+    """第一个正文标题之前的段落。怎么获得、怎么进入，Wiki 多半写在这里。"""
+    end = len(html)
+    for match in re.finditer(r"<h[2-3]\b[^>]*>(.*?)</h[2-3]>", html, flags=re.I | re.S):
+        if _clean(_cell_text(match.group(1))) != "目录":
+            end = match.start()
+            break
+    head = _without_tables(html[:end])
+    texts = [_clean(html_to_text(part)) for part in re.findall(r"<p\b[^>]*>(.*?)</p>", head, flags=re.I | re.S)]
+    return "\n".join(text for text in texts if text)
+
+
 def _sections(html: str) -> list[dict]:
     matches = list(re.finditer(r"<h([2-3])\b[^>]*>", html, flags=re.I))
     sections: list[dict] = []
+    lead = _lead_text(html)
+    if lead:
+        sections.append({"heading": LEAD_HEADING, "level": 2, "text": lead, "use_for_qa": 1})
     for index, match in enumerate(matches):
         level = int(match.group(1))
         close = re.search(r"</h[2-3]>", html[match.end() :], flags=re.I)

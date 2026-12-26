@@ -1390,8 +1390,18 @@ def _leftover_is_noise(longer: str, shorter: str) -> bool:
         return True
     return False
 
+def _horse_to_stable(text: str) -> str:
+    """Wiki 没有「马」这一页，马写在「马厩」里。马龙、马铃薯这类词里的「马」不算。"""
+    if "马" not in text:
+        return text
+    words = [title for title in _wiki_title_list() if "马" in title and title in text]
+    words += ["马上", "马铃薯", "马车", "马桶", "马虎", "罗马", "河马", "海马"]
+    pattern = "|".join(re.escape(word) for word in sorted(words, key=len, reverse=True))
+    return re.sub(f"({pattern})|马", lambda match: match.group(1) or "马厩", text)
+
+
 def expand_question_aliases(question: str) -> str:
-    text = question or ""
+    text = _horse_to_stable(question or "")
     for alias, canon in sorted(ALIASES.items(), key=lambda item: len(item[0]), reverse=True):
         if alias in text and canon not in text:
             text = text.replace(alias, canon)

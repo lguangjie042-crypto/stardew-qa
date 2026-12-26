@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from .db import connect
 from .wiki import _headed_tables, _table_records, pages_mentioned_in, search_wiki
+from .wiki_structure import LEAD_HEADING
 
 _SEASON_PAGES = ("春季", "夏季", "秋季", "冬季")
 _KIND_HUBS = {"种子", "农作物", "作物", "鱼", "鱼类", "村民", "居民", "树苗", "果树"}
@@ -20,6 +21,10 @@ _SHOP_PAGES = (
     "星之果实酒吧", "哈维的诊所", "矮人", "Joja超市",
 )
 _FIRST_SHOP = "没写商店时用第一个。"
+_OPEN_WORDS = ("开门", "关门", "开店", "营业", "打烊", "开放时间")
+_COUNT_WORDS = re.compile(r"多少(?!钱|金|天)|几种|几个")
+_PROFIT_WORDS = re.compile(r"赚钱|挣钱|划算|收益|利润|赚得|赚的")
+_NOT_PLANTING = re.compile(r"养|动物|酿|加工|钓|鱼|矿")
 _SHOP_PRICE_HEADERS = ("价格", "花费", "购买价格", "买入价")
 _PLACE_FILTERS: tuple[tuple[tuple[str, ...], tuple[str, ...], str], ...] = (
     (("海里", "海洋", "海边", "海滩", "码头"), ("海洋", "海里", "海鱼", "深海", "海底", "海中", "海边"), "海里"),
@@ -84,7 +89,7 @@ def _asked_kinds(question: str) -> list[str]:
     kinds: list[str] = []
     if "种子" in question or "球茎" in question:
         kinds.append("种子")
-    if any(word in question for word in ("作物", "农作物")) and "种子" not in question:
+    if re.search(r"作物|种(?:什么|啥|哪些)", question) and "种子" not in question:
         kinds.append("作物")
     if re.search(r"(?<!钓)鱼(?![竿饵店缸])", question):
         kinds.append("鱼")
@@ -233,7 +238,7 @@ def _is_seed(page: dict) -> bool:
 def _is_crop(page: dict) -> bool:
     title = _title(page)
     facts = page.get("facts") or {}
-    if _is_seed(page) or title.endswith("树苗"):
+    if (_is_seed(page) and title != "咖啡豆") or title.endswith("树苗"):
         return False
     has_seed = bool(facts.get("seed") or facts.get("种子"))
     has_sell = bool(facts.get("sell_price") or facts.get("售出价格"))
@@ -498,9 +503,15 @@ def _page_note(page: dict, gifts: dict[int, dict[str, list[str]]]) -> str:
         names = page_gifts.get(field_name) or []
         if names:
             lines.append(f"{label}：{'、'.join(names)}")
-    for heading, text in _load_sections(int(page["pageid"]))[:4]:
+    sections = _load_sections(int(page["pageid"]))
+    has_lead = bool(sections) and sections[0][0] == LEAD_HEADING
+    for heading, text in sections[: 5 if has_lead else 4]:
         compact = re.sub(r"\s+", " ", text).strip()
-        if compact:
+        if not compact:
+            continue
+        if heading == LEAD_HEADING:
+            lines.insert(1, f"{heading}：{compact[:600]}")
+        else:
             lines.append(f"{heading}：{compact[:280]}")
     return "\n".join(lines)
 
@@ -564,6 +575,134 @@ def _gift_note(
     return "\n".join(lines), used
 
 
+def _own_shops(pages: list[dict], person: dict) -> list[dict]:
+    """问某人几点开门，问的是他的店。店铺页的「居民」里写着他。"""
+    if (person.get("facts") or {}).get("开放时间"):
+        return []
+    found = []
+    for page in pages:
+        facts = page.get("facts") or {}
+        if facts.get("开放时间") and _title(person) in (facts.get("居民") or "").split():
+            found.append(page)
+    return found
+
+
+def _hours_note(shop: dict, person: str) -> str:
+    facts = shop["facts"]
+    lines = [f"【{_title(shop)}】{person}在这里，本题问的是这里的开放时间。"]
+    lines += [f"{name}：{facts[name]}" for name in ("开放时间", "非营业时间") if facts.get(name)]
+    return "\n".join(lines)
+
+
+def _hub_groups(category: str) -> dict[str, list[str]]:
+    """「农作物」「鱼」这类总表页的分类，和每一类列出的名称。"""
+    conn = connect()
+    rows = conn.execute(
+        "SELECT name, subcategory FROM wiki_entities WHERE category=? ORDER BY id", (category,)
+    ).fetchall()
+    conn.close()
+    groups: dict[str, list[str]] = {}
+    for row in rows:
+        names = groups.setdefault(row["subcategory"] or "其他", [])
+        # 「鱼」页的表格里混进了「水手职业」，那是职业。
+        if row["name"] not in names and not row["name"].endswith("职业"):
+            names.append(row["name"])
+    return groups
+
+
+def _count_note(kind: str) -> tuple[str, str]:
+    """问一共有多少种时，直接给总数，不让模型自己数。返回要点和总表页名。"""
+    if kind == "作物":
+        hub, extra, groups = "农作物", "不含混合种子和野生种子", _hub_groups("Crop")
+    else:
+        hub, extra, groups = "鱼", "包括蟹笼抓的，不含海藻和凝胶", _hub_groups("Fish")
+        groups.pop("其他", None)
+    total = len({name for names in groups.values() for name in names})
+    lines = [f"【{hub}】Wiki「{hub}」页一共列出 {total} 种{hub}，{extra}。"]
+    lines += [f"{group}（{len(names)} 种）：{'、'.join(names)}" for group, names in groups.items()]
+    return "\n".join(lines), hub
+
+
+_PER_DAY = re.compile(
+    r"(?:([\u4e00-\u9fffA-Za-z]{2,10})：)?(≈?[-−]?\d+(?:\.\d+)?)/天(?:\s*([1-9])(?!\d))?\*?\s*(?:（([^）]*)）)?"
+)
+
+
+def _daily_profit(text: str, first_year: bool) -> list[tuple[float, str]]:
+    """作物小节里写好的每日收益，原样取出，脚注编号换成脚注内容。"""
+    flat = re.sub(r"\s+", " ", text)
+    footnotes = dict(re.findall(r" ([1-9]) (\D+?)(?= [1-9] |$)", flat[flat.rfind("/天") :]))
+    found = []
+    for label, amount, mark, remark in _PER_DAY.findall(flat):
+        # 草莓种子第一年只能在复活节买到，不能按春季第一日算。
+        if first_year and label == "春季第一日":
+            continue
+        remark = remark or footnotes.get(mark, "").strip()
+        value = float(amount.replace("≈", "").replace("−", "-"))
+        shown = f"{label} " if label else ""
+        found.append((value, f"{shown}{amount}金/天" + (f"（{remark}）" if remark else "")))
+    return found
+
+
+def _grows_in(facts: dict[str, str], seasons: list[str]) -> bool:
+    # 葡萄的「夏季（夏季种子、采集）」是野外采集，不是种下去的。
+    text = re.sub(r"[^\s（）]+\s*（[^）]*采集[^）]*）", "", _season_text(facts))
+    return _matches_season({"season": text}, seasons)
+
+
+def _profit_note(plan: AskPlan, pages: list[dict]) -> tuple[str, list[dict]] | None:
+    """比较种什么赚钱。每日收益用「农作物」页写好的数，不另外计算。"""
+    hub = _find_page(pages, "农作物")
+    if not hub:
+        return None
+    first_year = bool(re.search(r"第一年|第1年|新手|刚开局", plan.question))
+    sections = dict(_load_sections(int(hub["pageid"])))
+    groups = _hub_groups("Crop")
+    asked = set(plan.subject_titles)
+    named = [name for names in groups.values() for name in names if asked & {name, f"{name}种子"}]
+    regular: list[tuple[float, str, dict]] = []
+    special: list[tuple[float, str, dict]] = []
+    for group, names in groups.items():
+        for name in names:
+            page = _find_page(pages, name)
+            text = sections.get(name, "")
+            profits = _daily_profit(text, first_year)
+            if not page or not profits or (named and name not in named):
+                continue
+            facts = page.get("facts") or {}
+            if not named and plan.seasons and group[:2] not in plan.seasons and not _grows_in(facts, plan.seasons):
+                continue
+            second_year = "第2年开始可购买" in text
+            if first_year and second_year and not named:
+                continue
+            seed = _find_page(pages, facts.get("seed") or "") or _find_page(pages, f"{name}种子")
+            offers = _buy_offers(seed["facts"]) if seed else []
+            bits = [name, f"每日收益 {'、'.join(shown for _value, shown in profits)}"]
+            if offers:
+                bits.append(f"种子 {'、'.join(offers)}")
+            if second_year:
+                bits.append("种子第2年才开始卖")
+            limited = re.search(r"只能在[^。\n]*种植", text)
+            if limited:
+                bits.append(limited.group(0))
+            rows = regular if named or (offers and group != "特殊作物") else special
+            rows.append((max(value for value, _shown in profits), "；".join(bits), page))
+    if not regular and not special:
+        return None
+    lines = [
+        f"【{'、'.join(plan.seasons)}作物每日收益】按普通品质算，不含肥料和职业加成。"
+        + ("已去掉第一年买不到种子的作物。" if first_year and not named else "")
+    ]
+    for rows, label in (
+        (regular, ("" if named else "种子能在商店或节日买到的，") + "从高到低排，第一行最赚钱："),
+        (special, "种子不好买，或只能在特定地方种的，单独列出："),
+    ):
+        if rows:
+            rows.sort(key=lambda row: row[0], reverse=True)
+            lines += [label, *(row[1] for row in rows)]
+    return "\n".join(lines), [hub, *(row[2] for row in regular + special)]
+
+
 def _find_page(pages: list[dict], title: str) -> dict | None:
     for page in pages:
         if _title(page) == title or page.get("title") == title:
@@ -585,9 +724,32 @@ def _collect_notes(question: str) -> dict | None:
     named_item = bool(plan.subject_titles) and not plan.compare and plan.intent != "list"
     priced_titles: list[str] = []
     others: list[dict] = []
-    if named_item:
+    counting = (
+        len(plan.kinds) == 1
+        and not plan.metric
+        and not plan.subject_titles
+        and bool(_COUNT_WORDS.search(question))
+    )
+    profit = None
+    if _PROFIT_WORDS.search(question) and not _NOT_PLANTING.search(question):
+        crops = {name for names in _hub_groups("Crop").values() for name in names}
+        if "种" in question or "作物" in plan.kinds or crops & set(plan.subject_titles):
+            profit = _profit_note(plan, pages)
+    if profit:
+        blocks.append(profit[0])
+        used.extend(profit[1])
+    elif counting and plan.kinds[0] in ("作物", "鱼") and not (plan.seasons or plan.places):
+        note, hub = _count_note(plan.kinds[0])
+        blocks.append(note)
+        used.extend(filter(None, [_find_page(pages, hub)]))
+    elif named_item:
         for title in plan.subject_titles:
             page = _find_page(pages, title)
+            shops = _own_shops(pages, page) if page and any(word in question for word in _OPEN_WORDS) else []
+            if shops:
+                blocks.extend(_hours_note(shop, title) for shop in shops)
+                used.extend(shops)
+                continue
             if not page or any(title in name for name in longer):
                 continue
             priced = _price_note(page, plan.metric, goods) if plan.metric else None
@@ -609,7 +771,10 @@ def _collect_notes(question: str) -> dict | None:
             used.extend(filter(None, (_find_page(pages, shop) for shop, _price in goods[name])))
         if not blocks:
             for page in others:
-                blocks.append(_page_note(page, gifts))
+                note = _page_note(page, gifts)
+                if _is_fish(page) and re.search(r"钓|哪|怎么", question):
+                    note += "\n回答在哪里钓、怎么钓时，把季节、时间和天气也写上，不对就钓不到。"
+                blocks.append(note)
                 used.append(page)
     elif goods and not plan.kinds and _goods_in_question(question, goods, []):
         for name in _goods_in_question(question, goods, []):
@@ -635,6 +800,8 @@ def _collect_notes(question: str) -> dict | None:
             if rows:
                 label = f"{season}{plan.kinds[0]}" if season else plan.kinds[0]
                 header = f"【{label}】"
+                if counting:
+                    header += f"一共 {len(rows)} 种。" + ("不含蟹笼抓的。" if plan.kinds == ["鱼"] else "")
                 if plan.metric:
                     side = "售出单价" if plan.metric == "sell_price" else "购买单价"
                     header += f"本题用{side}，金额单位一律写「金」。"
