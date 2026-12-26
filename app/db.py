@@ -184,6 +184,16 @@ def init_db() -> None:
         CREATE INDEX IF NOT EXISTS rate_hits_who ON rate_hits(scope, who, at);
         CREATE INDEX IF NOT EXISTS rate_hits_at ON rate_hits(at);
 
+        CREATE TABLE IF NOT EXISTS email_codes (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            purpose TEXT NOT NULL,
+            email TEXT NOT NULL,
+            code_hash TEXT NOT NULL,
+            expires REAL NOT NULL,
+            tries INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (user_id, purpose)
+        );
+
         CREATE TABLE IF NOT EXISTS blocks (
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -234,6 +244,12 @@ def init_db() -> None:
         conn.execute("ALTER TABLE users ADD COLUMN recovery_ok INTEGER NOT NULL DEFAULT 0")
     if "muted_until" not in user_cols:
         conn.execute("ALTER TABLE users ADD COLUMN muted_until TEXT NOT NULL DEFAULT ''")
+    if "email" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN email TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email)")
+    if "login_version" not in user_cols:
+        # 改密码时加 1，其他设备上的登录就失效。
+        conn.execute("ALTER TABLE users ADD COLUMN login_version INTEGER NOT NULL DEFAULT 0")
     post_cols = [row[1] for row in conn.execute("PRAGMA table_info(posts)")]
     if "user_id" not in post_cols:
         conn.execute("ALTER TABLE posts ADD COLUMN user_id INTEGER")

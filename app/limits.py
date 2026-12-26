@@ -19,6 +19,11 @@ MINUTE, HOUR, DAY = 60, 3600, 86400
 RULES: dict[str, tuple[tuple[int, int], ...]] = {
     "register_try_ip": ((10, HOUR),),
     "register_ok_ip": ((5, DAY),),
+    "captcha_used": ((1, HOUR),),
+    "captcha_ip": ((60, HOUR),),
+    "mail_bind": ((1, MINUTE), (5, DAY)),
+    "mail_reset": ((1, MINUTE), (5, DAY)),
+    "mail_ip": ((10, HOUR), (30, DAY)),
     "login_user_ip": ((8, 15 * MINUTE),),
     "login_user": ((60, HOUR),),
     "login_ip": ((30, 15 * MINUTE),),
@@ -86,11 +91,11 @@ def hit(scope: str, who: object, message: str, rules: tuple[tuple[int, int], ...
         conn.close()
 
 
-def check(scope: str, who: object, message: str) -> None:
+def check(scope: str, who: object, message: str, rules=None) -> None:
     """只看有没有超过次数，不记录。"""
     conn = connect()
     try:
-        _check(conn, scope, str(who), message, RULES[scope], time.time())
+        _check(conn, scope, str(who), message, rules or RULES[scope], time.time())
     finally:
         conn.close()
 

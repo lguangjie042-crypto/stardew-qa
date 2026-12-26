@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from app import db, main, moderation
+from app import main, moderation
 from tests.site_case import SiteCase
 
 HIDDEN = "你这个智障"  # 审核级
@@ -26,12 +26,6 @@ class ModerationTest(SiteCase):
         client = self.client(f"203.0.113.{n}")
         self.assertEqual(self.register(client, name).status_code, 303)
         return client
-
-    def sql(self, sql: str, *args) -> None:
-        conn = db.connect()
-        conn.execute(sql, args)
-        conn.commit()
-        conn.close()
 
     def say(self, client, to: int, body: str = "你好"):
         return client.post(f"/chat/{to}", data={"body": body})

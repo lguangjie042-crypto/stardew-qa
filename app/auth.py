@@ -129,6 +129,7 @@ def get_user_by_id(user_id: int):
     row = conn.execute(
         """
         SELECT id, username, created_at, avatar, recovery_hash, recovery_ok, role, muted_until,
+               email, login_version,
                COALESCE(disabled, 0) AS disabled
         FROM users WHERE id=?
         """,
@@ -150,10 +151,31 @@ def current_user(request: Request):
     if not user_id:
         return None
     user = get_user_by_id(int(user_id))
-    if not user or int(user["disabled"] or 0):
+    stale = user and int(request.session.get("v", 0)) != user["login_version"]
+    if not user or stale or int(user["disabled"] or 0):
         request.session.pop("user_id", None)
         return None
     return user
+
+
+def start_session(request: Request, user_id: int) -> None:
+    request.session["user_id"] = user_id
+    request.session["v"] = get_user_by_id(user_id)["login_version"]
+
+
+def password_matches(user_id: int, password: str) -> bool:
+    conn = connect()
+    row = conn.execute("SELECT password_hash FROM users WHERE id=?", (user_id,)).fetchone()
+    conn.close()
+    return bool(row) and verify_password(password, row["password_hash"])
+
+
+def store_password(conn, user_id: int, password: str) -> None:
+    """换密码，并让这个账号在所有设备上的登录失效。"""
+    conn.execute(
+        "UPDATE users SET password_hash=?, login_version=login_version+1 WHERE id=?",
+        (hash_password(password), user_id),
+    )
 
 
 def register_user(username: str, password: str, recovery: str = "") -> tuple[dict | None, str | None]:
@@ -194,6 +216,13 @@ def get_user_by_handle(handle: str):
     if not raw.isdigit():
         return None
     return get_user_by_id(int(raw))
+
+
+def get_user_by_email(email: str):
+    conn = connect()
+    row = conn.execute("SELECT id FROM users WHERE email=?", (email,)).fetchone()
+    conn.close()
+    return get_user_by_id(row["id"]) if row else None
 
 
 def find_account(username: str):
@@ -255,7 +284,7 @@ def change_password(user_id: int, old_password: str, new_password: str) -> str |
     if len(new_password) < 6:
         conn.close()
         return "新密码至少 6 位"
-    conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(new_password), user_id))
+    store_password(conn, user_id, new_password)
     conn.commit()
     conn.close()
     return None
@@ -286,7 +315,7 @@ def reset_password(username: str, recovery: str, new_password: str) -> str | Non
     if len(new_password) < 6:
         return "新密码至少 6 位"
     conn = connect()
-    conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(new_password), user["id"]))
+    store_password(conn, user["id"], new_password)
     conn.commit()
     conn.close()
     return None

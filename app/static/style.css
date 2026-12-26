@@ -894,6 +894,10 @@ a.text-btn { text-decoration: none; }
 .review-item .check input { width: auto; }
 .review-item select, .mute-form select { width: auto; font: inherit; }
 .block-form { margin-left: auto; }
+.grid.two > form.stack { align-content: start; }
+.card form.stack ~ h2 { margin-top: 28px; }
+.captcha { display: flex; align-items: center; gap: 12px; }
+.captcha img { border: 2px solid #c9a66b; max-width: 100%; height: auto; }
 .table-scroll { overflow-x: auto; }
 .admin-table { width: 100%; min-width: 620px; border-collapse: collapse; }
 .admin-table th,

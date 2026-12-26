@@ -32,6 +32,7 @@
   {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
   {% if muted %}<p class="error">{{ muted }}</p>{% endif %}
   {% if user and not user.recovery_ok %}<p class="error">{% if user.recovery_hash %}你的安全口令可能太短，容易被人猜中，请<a href="/me/settings#recovery">换成至少 8 位的</a>。{% else %}你还没有设置安全口令，忘记密码就找不回账号，请<a href="/me/settings#recovery">现在设置</a>。{% endif %}</p>{% endif %}
+  {% if mail_on() and not user.email %}<p class="muted">还没有绑定邮箱。<a href="/me/settings#email">绑定后</a>，忘记密码可以用邮箱找回。</p>{% endif %}
 </section>
 <script id="share-peers" type="application/json">{{ share_peers | tojson }}</script>
 <section class="card">
@@ -89,12 +90,30 @@ if (location.search.indexOf("removed=") >= 0 || location.search.indexOf("deleted
     <form method="post" action="/me/register" class="stack">
       <h2>注册</h2>
       <input type="hidden" name="next" value="{{ next_url }}">
-      <label>用户名 <input name="username" required minlength="2" maxlength="16"></label>
+      <label>用户名 <input name="username" required minlength="2" maxlength="16" value="{{ typed_name|default('') }}"></label>
       <label>密码 <input type="password" name="password" required minlength="6"></label>
       <label>安全口令 <input name="recovery" required minlength="8" placeholder="至少 8 位，忘记密码时用"></label>
+      {% set token = captcha_token() %}
+      <input type="hidden" name="captcha_id" value="{{ token }}">
+      <label>验证码 <input name="captcha_text" required maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="图片里的 5 个字符，不分大小写"></label>
+      <div class="captcha">
+        <img src="/captcha/{{ token }}.png" width="200" height="64" alt="验证码图片">
+        <button class="text-btn" type="button" id="captcha-next">换一张</button>
+      </div>
       <button class="btn" type="submit">创建账号</button>
     </form>
   </div>
 </section>
+<script>
+document.getElementById("captcha-next").addEventListener("click", function () {
+  var form = this.closest("form");
+  fetch("/captcha/new").then(function (res) { return res.json(); }).then(function (data) {
+    form.captcha_id.value = data.token;
+    form.querySelector(".captcha img").src = "/captcha/" + data.token + ".png";
+    form.captcha_text.value = "";
+    form.captcha_text.focus();
+  }).catch(function () { location.reload(); });
+});
+</script>
 {% endif %}
 {% endblock %}

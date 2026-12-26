@@ -7,8 +7,8 @@ from pathlib import Path
 from urllib.parse import quote
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi import BackgroundTasks, FastAPI, Form, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
@@ -24,18 +24,22 @@ from .auth import (
     change_username,
     current_user,
     find_account,
+    get_user_by_email,
     get_user_by_handle,
     is_admin,
     login_user,
+    password_matches,
     register_user,
     reset_password,
     session_secret,
     set_avatar,
     set_recovery,
+    start_session,
+    store_password,
     user_handle,
 )
 from .db import connect, init_db
-from . import limits, moderation
+from . import captcha, email_codes, limits, mailer, moderation
 from .limits import RateLimited
 from .moderation import Refused
 from .catalog import CATEGORY_ORDER, SECTIONS
@@ -76,6 +80,8 @@ templates.env.globals["avatar_emoji"] = avatar_emoji
 templates.env.globals["AVATARS"] = AVATARS
 templates.env.globals["user_handle"] = user_handle
 templates.env.globals["mentionize"] = mentionize
+templates.env.globals["captcha_token"] = captcha.new_token
+templates.env.globals["mail_on"] = mailer.enabled
 templates.env.globals["KIND_NAMES"] = moderation.KIND_NAMES
 templates.env.globals["MUTE_CHOICES"] = moderation.MUTE_CHOICES
 
@@ -863,6 +869,18 @@ def me_page(
     )
 
 
+@app.get("/captcha/new")
+def captcha_new():
+    return JSONResponse({"token": captcha.new_token()}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/captcha/{token}.png")
+def captcha_picture(token: str):
+    if not captcha.valid_token(token):
+        raise HTTPException(404)
+    return Response(captcha.picture(token), media_type="image/png", headers={"Cache-Control": "private, max-age=1800"})
+
+
 @app.post("/me/register")
 def me_register(
     request: Request,
@@ -870,23 +888,29 @@ def me_register(
     password: str = Form(...),
     recovery: str = Form(""),
     next: str = Form("/"),
+    captcha_id: str = Form(""),
+    captcha_text: str = Form(""),
 ):
     next = safe_next(next, "/me")
     ip = limits.client_key(request)
     limits.check("register_ok_ip", ip, "这个网络今天注册的账号太多了，")
-    limits.hit("register_try_ip", ip, "注册太频繁了，")
-    user, error = register_user(username, password, recovery)
+    limits.hit("captcha_ip", ip, "注册尝试太多了，")
+    if captcha.passed(captcha_id, captcha_text):
+        limits.hit("register_try_ip", ip, "注册太频繁了，")
+        user, error = register_user(username, password, recovery)
+    else:
+        user, error = None, "验证码不对或已过期，请看新的图片再填一次"
     if error:
         return templates.TemplateResponse(
             "me.html",
-            ctx(request, posts=[], next_url=next, error=error, notice=""),
+            ctx(request, posts=[], next_url=next, error=error, notice="", typed_name=username[:16]),
             status_code=400,
         )
     try:
         limits.hit("register_ok_ip", ip, "")
     except RateLimited:
         pass  # 账号已经建好，同一瞬间的并发注册不再报错；下一次会被 check 拦住。
-    request.session["user_id"] = user["id"]
+    start_session(request, user["id"])
     return RedirectResponse(next, status_code=303)
 
 
@@ -920,7 +944,7 @@ def me_login(
         )
     limits.forget("login_user_ip", f"{account}|{ip}")
     limits.forget("login_user", account)
-    request.session["user_id"] = user["id"]
+    start_session(request, user["id"])
     return RedirectResponse(next, status_code=303)
 
 
@@ -1223,7 +1247,10 @@ def me_settings(request: Request, error: str = "", notice: str = ""):
     conn.close()
     return templates.TemplateResponse(
         "settings.html",
-        ctx(request, error=error, notice=notice, blocked=blocked),
+        ctx(
+            request, error=error, notice=notice, blocked=blocked,
+            waiting_email=email_codes.waiting_email(current_user(request)["id"], "bind"),
+        ),
     )
 
 
@@ -1580,7 +1607,8 @@ def me_password(
     error = change_password(user["id"], old_password, new_password)
     if error:
         return RedirectResponse(f"/me/settings?error={quote(error)}", status_code=303)
-    return RedirectResponse(f"/me/settings?notice={quote('密码已更新')}", status_code=303)
+    start_session(request, user["id"])
+    return RedirectResponse(f"/me/settings?notice={quote('密码已更新，其他设备需要重新登录')}", status_code=303)
 
 
 @app.post("/me/recovery")
@@ -1593,6 +1621,154 @@ def me_recovery(request: Request, recovery: str = Form(...)):
     if error:
         return RedirectResponse(f"/me/settings?error={quote(error)}", status_code=303)
     return RedirectResponse(f"/me/settings?notice={quote('安全口令已保存')}", status_code=303)
+
+
+def settings_back(anchor: str = "", **said: str) -> RedirectResponse:
+    query = "&".join(f"{key}={quote(value)}" for key, value in said.items())
+    return RedirectResponse(f"/me/settings?{query}{anchor}", status_code=303)
+
+
+def mail_required() -> None:
+    if not mailer.enabled():
+        raise HTTPException(404, "还没有开通邮箱功能")
+
+
+def warn_old_email(tasks: BackgroundTasks, user) -> None:
+    """换绑或解绑时告诉原来的邮箱，万一不是本人操作也能发现。"""
+    if user["email"]:
+        text = f"你的账号「{user['username']}」刚刚不再使用这个邮箱。\n\n如果不是你本人操作，请尽快用安全口令重置密码。"
+        tasks.add_task(mailer.send_quietly, user["email"], "邮箱已解除绑定", text)
+
+
+@app.post("/me/email")
+def email_send(request: Request, email: str = Form(...), password: str = Form(...)):
+    mail_required()
+    redirect = login_required(request, "/me/settings")
+    if redirect:
+        return redirect
+    user = current_user(request)
+    address = email_codes.clean_email(email)
+    if not address:
+        return settings_back(error="邮箱格式不对")
+    if address == user["email"]:
+        return settings_back(error="已经绑定了这个邮箱")
+    # 要密码：别人碰到你没退出的电脑，也不能把邮箱换成他自己的。
+    limits.hit("password", user["id"], "密码输错太多次了，")
+    if not password_matches(user["id"], password):
+        return settings_back(error="当前密码不对")
+    limits.hit("mail_ip", limits.client_key(request), "这个网络发的邮件太多了，")
+    limits.hit("mail_bind", user["id"], "验证码发得太频繁了，")
+    code = email_codes.create(user["id"], "bind", address)
+    text = (
+        f"你正在给账号「{user['username']}」绑定这个邮箱。\n\n验证码：{code}\n\n10 分钟内有效。"
+        "如果不是你本人操作，不用理会这封邮件。"
+    )
+    try:
+        mailer.send(address, "绑定邮箱的验证码", text)
+    except mailer.MailError:
+        email_codes.drop(user["id"], "bind")
+        return settings_back(error="邮件没发出去，请检查邮箱地址，或过一会儿再试")
+    return settings_back("#email", notice="验证码已发送，请到邮箱查看")
+
+
+@app.post("/me/email/confirm")
+def email_confirm(request: Request, tasks: BackgroundTasks, code: str = Form(...)):
+    mail_required()
+    redirect = login_required(request, "/me/settings")
+    if redirect:
+        return redirect
+    user = current_user(request)
+    address = email_codes.use(user["id"], "bind", code)
+    if not address:
+        return settings_back(error="验证码不对或已过期。连续输错 5 次要重新获取")
+    # 到这里已经证明邮箱是本人的，可以说明被占用。
+    if not email_codes.bind(user["id"], address):
+        return settings_back(error="这个邮箱已经绑定了别的账号")
+    warn_old_email(tasks, user)
+    return settings_back(notice="邮箱已绑定，忘记密码时可以用它找回")
+
+
+@app.post("/me/email/remove")
+def email_remove(request: Request, tasks: BackgroundTasks, password: str = Form(...)):
+    mail_required()
+    redirect = login_required(request, "/me/settings")
+    if redirect:
+        return redirect
+    user = current_user(request)
+    limits.hit("password", user["id"], "密码输错太多次了，")
+    if not password_matches(user["id"], password):
+        return settings_back(error="当前密码不对")
+    email_codes.bind(user["id"], "")
+    email_codes.drop(user["id"], "reset")
+    warn_old_email(tasks, user)
+    return settings_back(notice="邮箱已解除绑定")
+
+
+def reset_account(name: str):
+    """找回密码时可以填用户名、序号或邮箱。返回（账号, 计次用的名字）。"""
+    address = email_codes.clean_email(name)
+    target = (get_user_by_email(address) if address else None) or find_account(name)
+    return target, target["id"] if target else f"?{name.strip()[:64]}"
+
+
+def after_reset(request: Request, user_id: int) -> None:
+    """密码刚重置好，之前输错的次数清掉，马上就能登录。"""
+    limits.forget("login_user_ip", f"{user_id}|{limits.client_key(request)}")
+    limits.forget("login_user", user_id)
+
+
+@app.post("/me/forgot/email")
+def forgot_email(request: Request, tasks: BackgroundTasks, account: str = Form(...)):
+    mail_required()
+    target, key = reset_account(account)
+    limits.hit("mail_ip", limits.client_key(request), "这个网络发的邮件太多了，")
+    limits.hit("mail_reset", key, "验证码发得太频繁了，")
+    limits.check("mail_total", "all", "今天的邮件已经发完了，", mailer.daily_rule())
+    if target and target["email"] and not int(target["disabled"] or 0):
+        code = email_codes.create(target["id"], "reset", target["email"])
+        text = (
+            f"有人正在重置账号「{target['username']}」的密码。\n\n验证码：{code}\n\n10 分钟内有效。"
+            "如果不是你本人操作，不用理会这封邮件，也不要把验证码告诉别人。"
+        )
+        # 放到后台发：不管账号存不存在，网页都一样快，看不出区别。
+        tasks.add_task(mailer.send_quietly, target["email"], "重置密码的验证码", text)
+    return templates.TemplateResponse(
+        "forgot.html", ctx(request, error="", notice="", account=account.strip()[:254])
+    )
+
+
+@app.post("/me/forgot/email/confirm")
+def forgot_email_confirm(
+    request: Request,
+    account: str = Form(...),
+    code: str = Form(...),
+    new_password: str = Form(...),
+):
+    mail_required()
+    limits.hit("forgot_ip", limits.client_key(request), "找回密码尝试太多了，")
+    target, _key = reset_account(account)
+    error = ""
+    if len(new_password) < 6:
+        error = "新密码至少 6 位"  # 先查这个，免得白白用掉验证码
+    else:
+        address = email_codes.use(target["id"], "reset", code) if target else ""
+        if not address or address != target["email"] or int(target["disabled"] or 0):
+            error = "验证码不对或已过期。连续输错 5 次要重新获取"
+    if error:
+        return templates.TemplateResponse(
+            "forgot.html",
+            ctx(request, error=error, notice="", account=account.strip()[:254]),
+            status_code=400,
+        )
+    conn = connect()
+    store_password(conn, target["id"], new_password)
+    conn.commit()
+    conn.close()
+    after_reset(request, target["id"])
+    return templates.TemplateResponse(
+        "forgot.html",
+        ctx(request, error="", notice=f"账号「{target['username']}」的密码已重置，请用新密码登录。", finished=True),
+    )
 
 
 @app.get("/me/forgot")
@@ -1622,9 +1798,10 @@ def forgot_submit(
             status_code=400,
         )
     limits.forget("forgot_user", account)
+    after_reset(request, target["id"])
     return templates.TemplateResponse(
         "forgot.html",
-        ctx(request, error="", notice="密码已重置，请用新密码登录。"),
+        ctx(request, error="", notice="密码已重置，请用新密码登录。", finished=True),
     )
 
 

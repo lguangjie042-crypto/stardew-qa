@@ -24,6 +24,34 @@
     <button class="btn" type="submit">更新密码</button>
   </form>
 </section>
+{% if mail_on() %}
+<section class="card" id="email">
+  <h2>邮箱</h2>
+  {% if user.email %}<p>已绑定：<strong>{{ user.email }}</strong></p>{% endif %}
+  <p class="muted">忘记密码时可以用邮箱找回。邮箱只有你自己看得到，不会显示在主页。</p>
+  {% if waiting_email %}
+  <form method="post" action="/me/email/confirm" class="stack">
+    <label>发到 {{ waiting_email }} 的验证码 <input name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位数字"></label>
+    <button class="btn gold" type="submit">确认绑定</button>
+  </form>
+  <p class="muted">没收到的话先看看垃圾邮件，过 1 分钟可以在下面重新发送。</p>
+  {% endif %}
+  <form method="post" action="/me/email" class="stack">
+    <label>{% if user.email %}换成新邮箱{% else %}邮箱{% endif %} <input type="email" name="email" required maxlength="254" value="{{ waiting_email }}"></label>
+    <label>当前密码 <input type="password" name="password" required></label>
+    <button class="btn" type="submit">{% if waiting_email %}重新发送验证码{% else %}发送验证码{% endif %}</button>
+  </form>
+  {% if user.email %}
+  <details>
+    <summary>解除绑定</summary>
+    <form method="post" action="/me/email/remove" class="stack">
+      <label>当前密码 <input type="password" name="password" required></label>
+      <button class="btn" type="submit">解除绑定</button>
+    </form>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
 <section class="card" id="recovery">
   <h2>安全口令</h2>
   {% if user and not user.recovery_ok %}<p class="error">{% if user.recovery_hash %}你的安全口令可能太短，容易被人猜中，请在下面换成至少 8 位的。{% else %}你还没有设置安全口令，忘记密码就找不回账号，请在下面设置。{% endif %}</p>{% endif %}

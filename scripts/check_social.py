@@ -7,6 +7,7 @@ if str(ROOT) not in sys.path:
 
 from fastapi.testclient import TestClient
 
+from app import captcha
 from app.db import connect, init_db
 from app.main import app
 
@@ -36,9 +37,11 @@ client_a = TestClient(app)
 client_b = TestClient(app)
 
 def ensure(client, name):
+    token = captcha.new_token()
     page = client.post(
         "/me/register",
-        data={"username": name, "password": "123456", "recovery": "口令-自检-专用", "next": "/forum"},
+        data={"username": name, "password": "123456", "recovery": "口令-自检-专用", "next": "/forum",
+              "captcha_id": token, "captcha_text": captcha.answer(token)},
         follow_redirects=True,
     )
     if page.status_code == 400:

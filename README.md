@@ -11,9 +11,19 @@ cd $env:USERPROFILE\stardew-qa
 py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+copy .env.example .env
+python -c "import secrets; print(secrets.token_urlsafe(32))"
 python -m app.ingest
 python -m uvicorn app.main:app --reload --port 8000
 ```
+
+第二条 python 命令会打印一串随机字符，填到 `.env` 的 `SESSION_SECRET=` 后面。没填网站不会启动。
+
+## 账号和管理
+
+- 设管理员：`python scripts/make_admin.py 用户名`。管理员在「我的」里能看到「管理账号」和「审核和举报」。
+- 敏感词表在 `data/sensitive_words.txt`，每行一个词，保存后马上生效。
+- 绑定邮箱和用邮箱找回密码，需要在 `.env` 里填 `SMTP_HOST`、`SMTP_FROM` 等发信设置，再重启网站。没填就不显示邮箱入口。
 
 浏览器打开 http://127.0.0.1:8000
 

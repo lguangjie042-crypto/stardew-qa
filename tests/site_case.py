@@ -9,7 +9,7 @@ os.environ.setdefault("SESSION_SECRET", "test-only-secret-test-only-secret-1234"
 
 from fastapi.testclient import TestClient
 
-from app import db, main
+from app import captcha, db, main
 
 PASSWORD = "pass-word-1"
 RECOVERY = "口令-足够-长的"
@@ -32,11 +32,25 @@ class SiteCase(unittest.TestCase):
         return TestClient(main.app, client=(ip, 50000), follow_redirects=False)
 
     def register(self, client: TestClient, name: str, **extra):
-        data = {"username": name, "password": PASSWORD, "recovery": RECOVERY, **extra}
+        token = captcha.new_token()
+        data = {
+            "username": name,
+            "password": PASSWORD,
+            "recovery": RECOVERY,
+            "captcha_id": token,
+            "captcha_text": captcha.answer(token),
+            **extra,
+        }
         return client.post("/me/register", data=data)
 
     def login(self, client: TestClient, name: str, password: str = PASSWORD, next: str = "/"):
         return client.post("/me/login", data={"username": name, "password": password, "next": next})
+
+    def sql(self, sql: str, *args) -> None:
+        conn = db.connect()
+        conn.execute(sql, args)
+        conn.commit()
+        conn.close()
 
     def rows(self, sql: str, *args) -> list:
         conn = db.connect()
