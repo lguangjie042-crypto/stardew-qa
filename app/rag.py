@@ -691,21 +691,68 @@ def _is_no_data(text: str) -> bool:
     return compact == NO_DATA or (NO_DATA in compact and len(compact) <= len(NO_DATA) + 8)
 
 
-def sticks_to_source(answer: str, source: str) -> bool:
-    """总结必须沿用资料里的词。出现资料外的英文，或大段对不上，就当作没总结成。"""
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+# 这些页面标题也是日常用词，答案里出现不算编造专名。
+_COMMON_TITLES = {
+    "金币", "动物", "怪物", "水果", "蔬菜", "果树", "垃圾", "工具", "武器", "家具", "农场", "孩子",
+    "合作", "目录", "完美", "售卖", "居民", "控制", "符号", "宝箱", "种子",
+    "婚姻", "成就", "友谊", "任务", "节日", "天气", "季节", "技能", "能量", "生命值", "钓鱼", "采矿",
+    "战斗", "耕种", "采集", "烹饪", "打造", "收集品", "物品栏", "玩家角色", "作物", "农作物", "食物",
+}
+_CALC_ASKED = re.compile(r"一共|总共|合计|总和|相加|加上|相差|差多少|差价|[买卖]\d+|\d+[个份颗包棵条]")
+_COUNT_ASKED = re.compile(r"多少[种个位名]|有几[种个位]|几种")
+
+
+def _numbers(text: str) -> set[float]:
+    found = set()
+    for raw in _NUMBER.findall(text or ""):
+        found.add(float(raw.replace(",", "").rstrip(".") or 0))
+    return found
+
+
+def _calculable(question: str, answer: str, notes: str) -> set[float]:
+    """问总和、差价、数量时，允许由资料里的数字算出来的结果。"""
+    allowed: set[float] = set()
+    if _COUNT_ASKED.search(question):
+        for block in notes.split("\n\n"):
+            rows = [line for line in block.splitlines() if line.strip()]
+            allowed.add(float(max(len(rows) - 1, 0)))
+            allowed.update(float(len(row.split("、"))) for row in rows if "、" in row)
+    if _CALC_ASKED.search(question):
+        # 只用答案里写出的原始数字、问句里的数量和要点里的金额，避免任意数字都能凑出来。
+        known = _numbers(notes) | _numbers(question)
+        base = (_numbers(answer) & known) | _numbers(question)
+        base |= _numbers(" ".join(re.findall(r"\d[\d,]*(?=\s*金)", notes)[:12]))
+        for left in base:
+            for right in base:
+                allowed.update((left + right, abs(left - right), left * right))
+    return allowed
+
+
+def _wiki_names() -> list[str]:
+    conn = connect()
+    rows = conn.execute(
+        "SELECT COALESCE(NULLIF(display_title, ''), title) AS name FROM wiki_pages"
+    ).fetchall()
+    conn.close()
+    return [row["name"] for row in rows if len(row["name"]) >= 2 and row["name"] not in _COMMON_TITLES]
+
+
+def sticks_to_source(answer: str, source: str, question: str = "") -> bool:
+    """只核对答案里的数字和专名是否出自资料，长短和措辞不作要求。"""
     answer = (answer or "").strip()
     source = source or ""
-    if len(answer) < 8:
+    if not re.search(r"\w", answer):
         return False
-    for word in re.findall(r"[A-Za-z]{3,}", answer):
-        if word.lower() not in source.lower():
-            return False
-    chars = "".join(re.findall(r"[\u4e00-\u9fff]", answer))
-    if len(chars) < 12:
-        return True
-    grams = [chars[i : i + 2] for i in range(len(chars) - 1)]
-    hit = sum(1 for gram in grams if gram in source)
-    return hit / len(grams) >= 0.5
+    known = source + "\n" + question
+    # 行首的「1. 」是列表序号，不是答案里的数据。
+    body = re.sub(r"(?m)^\s*\d+[.、)）]\s+", "", answer)
+    allowed = _numbers(known) | _calculable(question, body, source)
+    if re.search(r"下午|晚上|傍晚", body):
+        allowed |= {value - 12 for value in allowed if 13 <= value <= 24}
+    if not _numbers(body) <= allowed:
+        return False
+    return not any(name in body and name not in known for name in _wiki_names())
 
 
 def chat_supports_thinking() -> bool:

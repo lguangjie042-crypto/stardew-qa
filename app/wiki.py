@@ -854,6 +854,9 @@ def upsert_pages(pages: list[dict]) -> int:
             p,
         )
     _store_page_entities(conn, pages)
+    from .wiki_structure import store_pages_structure
+
+    store_pages_structure(pages, conn=conn)
     conn.commit()
     count = conn.execute("SELECT COUNT(*) FROM wiki_pages").fetchone()[0]
     conn.close()

@@ -77,6 +77,31 @@ def init_db() -> None:
             attributes TEXT
         );
 
+        CREATE TABLE IF NOT EXISTS wiki_facts (
+            pageid INTEGER NOT NULL REFERENCES wiki_pages(pageid) ON DELETE CASCADE,
+            field TEXT NOT NULL,
+            value TEXT NOT NULL,
+            PRIMARY KEY (pageid, field)
+        );
+
+        CREATE TABLE IF NOT EXISTS wiki_fact_items (
+            pageid INTEGER NOT NULL REFERENCES wiki_pages(pageid) ON DELETE CASCADE,
+            field TEXT NOT NULL,
+            item TEXT NOT NULL,
+            sort INTEGER NOT NULL,
+            PRIMARY KEY (pageid, field, sort)
+        );
+
+        CREATE TABLE IF NOT EXISTS wiki_sections (
+            pageid INTEGER NOT NULL REFERENCES wiki_pages(pageid) ON DELETE CASCADE,
+            sort INTEGER NOT NULL,
+            heading TEXT NOT NULL,
+            level INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            use_for_qa INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY (pageid, sort)
+        );
+
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             username TEXT NOT NULL UNIQUE,
@@ -185,3 +210,6 @@ def init_db() -> None:
         conn.execute("ALTER TABLE messages ADD COLUMN seen INTEGER NOT NULL DEFAULT 1")
     conn.commit()
     conn.close()
+    from .wiki_structure import ensure_wiki_structure
+
+    ensure_wiki_structure()

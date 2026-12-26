@@ -188,9 +188,12 @@
     return '<div class="sources"><strong>参考资料</strong><ul>' + links + "</ul></div>";
   }
 
+  function disclaimerHtml() {
+    return '<p class="ask-disclaimer">本文字由AI生成，请注意辨别真伪。</p>';
+  }
+
   function extrasHtml() {
     return (
-      '<p class="ask-followup">可以接着追问（比如「那夏天呢」），小谷会记得最近几轮对话。</p>' +
       '<div class="ask-feedback"><span>这个回答有帮助吗？</span>' +
       '<button type="button" class="ask-fb-btn" data-helpful="1">有帮助</button>' +
       '<button type="button" class="ask-fb-btn" data-helpful="0">没帮助</button>' +
@@ -209,7 +212,9 @@
     if (!result) return;
     const el = result.querySelector(".answer");
     if (!el) return;
-    el.innerHTML = answerHtml(text) + (streaming ? '<span class="stream-caret"></span>' : "");
+    el.innerHTML =
+      answerHtml(text) +
+      (streaming ? '<span class="stream-caret"></span>' : disclaimerHtml());
   }
 
   function appendExtras() {
@@ -239,6 +244,7 @@
       modeLineHtml(mode, sources) +
       '<div class="answer">' +
       answerHtml(data.answer) +
+      disclaimerHtml() +
       "</div>" +
       sourcesHtml(mode === "off" ? [] : sources) +
       extrasHtml();
@@ -271,7 +277,7 @@
     const response = await fetch("/api/ask/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question: question, history: loadHistory() }),
+      body: JSON.stringify({ question: question }),
       credentials: "same-origin",
       signal: signal,
     });

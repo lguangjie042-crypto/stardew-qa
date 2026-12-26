@@ -558,6 +558,7 @@ input:focus, textarea:focus, select:focus {
 }
 .sources ul { margin: 6px 0 0; padding-left: 18px; }
 .sources li { margin-bottom: 3px; }
+.ask-disclaimer { margin: 10px 0 0; font-size: 12px; color: #8a6a42; }
 .ask-followup { margin: 10px 0 0; font-size: 12px; color: #8a6a42; font-style: italic; }
 
 .stream-caret {
