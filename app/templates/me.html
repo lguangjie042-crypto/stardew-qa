@@ -100,6 +100,7 @@ if (location.search.indexOf("removed=") >= 0 || location.search.indexOf("deleted
         <img src="/captcha/{{ token }}.png" width="200" height="64" alt="验证码图片">
         <button class="text-btn" type="button" id="captcha-next">换一张</button>
       </div>
+      <label class="agree"><input type="checkbox" name="agree" value="1" required> <span>我看过并同意<a href="/privacy" target="_blank">隐私说明</a></span></label>
       <button class="btn" type="submit">创建账号</button>
     </form>
   </div>

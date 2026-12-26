@@ -1,0 +1,9 @@
+[Unit]
+Description=每天凌晨备份星露谷问答社的数据库
+
+[Timer]
+OnCalendar=*-*-* 04:10:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

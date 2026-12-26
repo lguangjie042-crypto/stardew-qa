@@ -10,6 +10,7 @@
     </div>
   </div>
   <p class="muted">这里只显示编号、用户名和发帖数。密码和安全口令不会出现。停用后对方无法登录，已经发出的帖子和评论还在。禁言后还能登录和浏览，但不能发帖、评论和私信。</p>
+  {% if backup %}<p class="{{ 'muted' if backup.good else 'error' }}">{{ backup.text }}</p>{% endif %}
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
   <div class="table-scroll">

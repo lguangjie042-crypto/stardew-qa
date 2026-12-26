@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# 服务器上用的脚本和配置，换行必须是 LF，不然在 Linux 上运行不了。
+*.sh text eol=lf
+deploy/* text eol=lf

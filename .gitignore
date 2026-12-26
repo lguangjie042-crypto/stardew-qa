@@ -6,6 +6,9 @@ __pycache__/
 data/app.db
 data/app.db-*
 data/app.db.bak-*
+data/app.db.before-restore-*
+data/backup_status.json
+backups/
 data/chroma/
 data/chroma.stamp
 data/parent_store/

@@ -1,0 +1,31 @@
+# setup.sh 会把 SITE_DOMAIN 换成你的域名。HTTPS 证书由 Caddy 自动申请和续期。
+SITE_DOMAIN {
+	encode zstd gzip
+
+	request_body {
+		max_size 1MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=15552000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	@static path /static/*
+	header @static Cache-Control "public, max-age=604800"
+
+	# 网站靠 X-Forwarded-For 认出访客的 IP，Caddy 会自动带上。
+	reverse_proxy 127.0.0.1:8000
+
+	# 访问日志留 184 天。国内要求网络日志至少留六个月。
+	log {
+		output file /var/log/caddy/stardew-qa.log {
+			roll_size 50MiB
+			roll_keep 1000
+			roll_keep_for 4416h
+		}
+	}
+}

@@ -19,6 +19,10 @@ python -m uvicorn app.main:app --reload --port 8000
 
 第二条 python 命令会打印一串随机字符，填到 `.env` 的 `SESSION_SECRET=` 后面。没填网站不会启动。
 
+## 放到服务器上
+
+看 [deploy/README.md](deploy/README.md)。服务器只装 `requirements-server.txt`，不需要 Ollama 和显卡。
+
 ## 账号和管理
 
 - 设管理员：`python scripts/make_admin.py 用户名`。管理员在「我的」里能看到「管理账号」和「审核和举报」。

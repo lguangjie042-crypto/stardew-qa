@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -38,7 +39,7 @@ from .auth import (
     store_password,
     user_handle,
 )
-from .db import connect, init_db
+from .db import connect, db_file, init_db
 from . import captcha, chat_model, email_codes, limits, mailer, moderation
 from .limits import RateLimited
 from .moderation import Refused
@@ -86,6 +87,13 @@ templates.env.globals["KIND_NAMES"] = moderation.KIND_NAMES
 templates.env.globals["MUTE_CHOICES"] = moderation.MUTE_CHOICES
 
 
+def site_setting(name: str) -> str:
+    return os.getenv(name, "").strip()
+
+
+templates.env.globals["site_setting"] = site_setting
+
+
 def forum_when(value: str) -> str:
     text = str(value or "").strip()
     if not text:
@@ -113,11 +121,13 @@ def excerpt(value: str, limit: int = 80) -> str:
 templates.env.filters["forum_when"] = forum_when
 templates.env.filters["excerpt"] = excerpt
 
-app = FastAPI(title="星露谷问答社")
+# 不公开自动生成的接口文档页。
+app = FastAPI(title="星露谷问答社", docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(
     SessionMiddleware,
     secret_key=session_secret(),
     same_site="lax",
+    https_only=site_setting("SITE_HTTPS") == "1",
 )
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
 
@@ -162,7 +172,8 @@ def startup() -> None:
         except Exception:
             pass
 
-    if os.environ.get("VERCEL"):
+    # 云端模型不用 Ollama，也就不用准备向量库。
+    if os.environ.get("VERCEL") or chat_model.provider() == "cloud":
         return
     import threading
 
@@ -954,6 +965,24 @@ def me_logout(request: Request):
     return RedirectResponse("/me", status_code=303)
 
 
+def backup_state() -> dict | None:
+    """上次备份的结果。本机没用过备份就不显示；服务器上没有记录要提醒。"""
+    path = db_file().with_name("backup_status.json")
+    try:
+        status = json.loads(path.read_text(encoding="utf-8"))
+        made = datetime.fromisoformat(status["at"])
+        late = datetime.now(timezone.utc) - made > timedelta(hours=36)
+        return {
+            "good": bool(status["ok"]) and not late,
+            "text": f"上次备份 {forum_when(status['at'])}，{status['message']}。"
+            + ("已经超过一天半没有备份了。" if late else ""),
+        }
+    except (OSError, ValueError, KeyError, TypeError):
+        if site_setting("SITE_HTTPS") != "1":
+            return None
+        return {"good": False, "text": "还没有备份过数据库。"}
+
+
 @app.get("/admin")
 def admin_page(request: Request, error: str = "", notice: str = ""):
     _user, redirect = require_admin(request, "/admin")
@@ -974,7 +1003,7 @@ def admin_page(request: Request, error: str = "", notice: str = ""):
     accounts = [{**dict(row), "muted": bool(moderation.muted_text(row))} for row in accounts]
     return templates.TemplateResponse(
         "admin.html",
-        ctx(request, accounts=accounts, todo=todo, error=error, notice=notice),
+        ctx(request, accounts=accounts, todo=todo, error=error, notice=notice, backup=backup_state()),
     )
 
 
@@ -1805,6 +1834,14 @@ def forgot_submit(
     )
 
 
+@app.get("/privacy")
+def privacy_page(request: Request):
+    cloud = chat_model.provider() == "cloud"
+    return templates.TemplateResponse(
+        "privacy.html", ctx(request, cloud_model=chat_model.cloud_model() if cloud else "")
+    )
+
+
 @app.get("/ask")
 def ask_page():
     return RedirectResponse("/wiki", status_code=302)
@@ -1845,8 +1882,6 @@ def api_ask_stream(request: Request, payload: AskBody):
     offset = int(previous.get("n") or 0) + 1 if previous.get("q") == question else 0
     request.session["ask_last"] = {"q": question, "n": offset}
     history = [{"q": turn.q, "a": turn.a} for turn in payload.history][-3:]
-
-    import json
 
     def gen():
         try:
@@ -1900,6 +1935,9 @@ def api_ask_status():
         "prefer_ollama": _prefer_ollama(),
         "provider": chat_model.provider(),
     }
+    if chat_model.provider() == "cloud":
+        status["chat_ready"] = not chat_model.unavailable()
+        return status
     try:
         names = ollama_model_names()
         status["ollama"] = names is not None
@@ -1908,8 +1946,6 @@ def api_ask_status():
             status["chat_ready"] = _model_ready(names, chat_model_name())
     except Exception:
         pass
-    if chat_model.provider() == "cloud":
-        status["chat_ready"] = not chat_model.unavailable()
     try:
         status["index_ready"] = index_is_current()
     except Exception:

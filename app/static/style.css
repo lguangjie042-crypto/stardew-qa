@@ -1665,3 +1665,9 @@ body.landing .valley-glow {
   body.chat-thread .chat-pane form { flex: none; }
   .post-line { flex-direction: column; }
 }
+
+.foot-links { margin-top: 8px; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; }
+.agree { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.agree input { width: auto; flex: none; }
+.privacy h2 { margin-top: 24px; }
+.privacy li { margin: 6px 0; }
