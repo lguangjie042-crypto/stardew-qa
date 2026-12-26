@@ -6,6 +6,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from . import chat_model
+
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 GAME_HINTS = (
@@ -27,16 +29,6 @@ _CALC_USER = "问题：{question}\n\n要点：\n{notes}\n\n请只回答这一句
 def _prefer_ollama() -> bool:
     """问答默认交给本地模型计算。"""
     return os.getenv("ASK_PREFER_OLLAMA", "1").strip().lower() in {"1", "true", "yes", "on"}
-
-
-def _ollama_chat_ready() -> bool:
-    try:
-        from .rag import _model_ready, chat_model_name, ollama_model_names
-
-        names = ollama_model_names()
-        return bool(names) and _model_ready(names, chat_model_name())
-    except Exception:
-        return False
 
 
 def _off_topic_reply(question: str) -> str | None:
@@ -67,113 +59,40 @@ def _retrieve(question: str, history: list | None = None) -> dict | None:
     return None
 
 
-def _model_answer(question: str, notes: str, history: list | None = None) -> str | None:
-    try:
-        from langchain_core.output_parsers import StrOutputParser
-        from langchain_core.prompts import ChatPromptTemplate
+def _model_answer_stream(question: str, notes: str):
+    """返回（结果, 逐段文字）。读完后看结果：ok 表示通过校验，error 是给用户看的出错说明。"""
+    result = {"ok": False, "text": "", "error": ""}
 
-        from .rag import (
-            _chat,
-            _model_ready,
-            chat_model_name,
-            history_block,
-            ollama_model_names,
-            sticks_to_source,
-        )
+    def pieces():
+        from .rag import sticks_to_source
 
-        names = ollama_model_names()
-        if names is None or not _model_ready(names, chat_model_name()):
-            return None
-        model = _chat()
-        model.num_predict = 700
-        model.num_ctx = 8192
-        prompt = ChatPromptTemplate.from_messages(
-            [("system", _CALC_SYSTEM), ("human", _CALC_USER)]
-        )
-        text = (prompt | model | StrOutputParser()).invoke(
-            {"question": question, "notes": notes}
-        ).strip()
-    except Exception:
-        return None
-    if not text or not sticks_to_source(text, notes, question):
-        return None
-    return text
+        parts: list[str] = []
+        try:
+            for part in chat_model.stream(_CALC_SYSTEM, _CALC_USER.format(question=question, notes=notes)):
+                parts.append(part)
+                yield part
+        except chat_model.ChatError as error:
+            result["error"] = error.message
+            return
+        text = "".join(parts).strip()
+        result["text"] = text
+        result["ok"] = bool(text) and sticks_to_source(text, notes, question)
 
-
-def _model_answer_stream(question: str, notes: str, history: list | None = None):
-    holder = {"ok": False, "text": ""}
-
-    def dead():
-        return iter(())
-
-    try:
-        from langchain_core.output_parsers import StrOutputParser
-        from langchain_core.prompts import ChatPromptTemplate
-
-        from .rag import (
-            _chat,
-            _model_ready,
-            chat_model_name,
-            history_block,
-            ollama_model_names,
-            sticks_to_source,
-        )
-
-        names = ollama_model_names()
-        if names is None or not _model_ready(names, chat_model_name()):
-            return holder, dead()
-        model = _chat()
-        model.num_predict = 700
-        model.num_ctx = 8192
-        prompt = ChatPromptTemplate.from_messages(
-            [("system", _CALC_SYSTEM), ("human", _CALC_USER)]
-        )
-        chain = prompt | model | StrOutputParser()
-        variables = {"question": question, "notes": notes}
-        buf: list[str] = []
-
-        def gen():
-            try:
-                for chunk in chain.stream(variables):
-                    buf.append(chunk)
-                    yield chunk
-            except Exception:
-                return
-            text = "".join(buf).strip()
-            holder["text"] = text
-            holder["ok"] = bool(text) and sticks_to_source(text, notes, question)
-
-        return holder, gen()
-    except Exception:
-        return holder, dead()
+    return result, pieces()
 
 
 def answer_question(question: str, offset: int = 0, history: list | None = None) -> dict:
-    question = question.strip()
-    off = _off_topic_reply(question)
-    if off:
-        return {"answer": off, "sources": [], "mode": "off"}
-    if not _ollama_chat_ready():
-        return {
-            "answer": "本地模型还没准备好，暂时不能根据 Wiki 资料计算。",
-            "sources": [],
-            "mode": "off",
-        }
-    packed = _retrieve(question, history)
-    if not packed:
-        return {
-            "answer": "Wiki 里没有检索到能回答这句的资料。换个作物、村民或地点名称再问。",
-            "sources": [],
-            "mode": "off",
-        }
-    answer = _model_answer(question, packed["notes"], history)
-    if not answer:
-        return {
-            "answer": "本地模型这次没有根据 Wiki 资料算出结果。请再问一次。",
-            "sources": packed.get("sources") or [],
-            "mode": "off",
-        }
-    return {"answer": answer, "sources": packed.get("sources") or [], "mode": "ollama"}
+    """一次给出完整答案，流程和流式版完全相同。"""
+    reply = {"answer": "", "sources": [], "mode": "off"}
+    for event in stream_answer(question, offset, history):
+        if event["kind"] == "meta":
+            reply.update(mode=event["mode"], sources=event["sources"])
+        elif event["kind"] == "delta":
+            reply["answer"] += event["text"]
+        elif event["kind"] == "replace":
+            reply.update(answer=event["text"], mode=event["mode"])
+    reply["answer"] = reply["answer"].strip()
+    return reply
 
 
 def stream_answer(question: str, offset: int = 0, history: list | None = None):
@@ -186,9 +105,10 @@ def stream_answer(question: str, offset: int = 0, history: list | None = None):
         yield {"kind": "done"}
         return
 
-    if not _ollama_chat_ready():
+    problem = chat_model.unavailable()
+    if problem:
         yield {"kind": "meta", "mode": "off", "sources": []}
-        yield {"kind": "delta", "text": "本地模型还没准备好，暂时不能根据 Wiki 资料计算。"}
+        yield {"kind": "delta", "text": problem}
         yield {"kind": "done"}
         return
 
@@ -204,17 +124,17 @@ def stream_answer(question: str, offset: int = 0, history: list | None = None):
         return
 
     sources = packed.get("sources") or []
-    yield {"kind": "meta", "mode": "ollama", "sources": sources}
+    yield {"kind": "meta", "mode": chat_model.provider(), "sources": sources}
     yield {"kind": "status", "text": "小谷正在根据资料计算…"}
-    holder, gen = _model_answer_stream(question, packed["notes"], history)
-    for chunk in gen:
+    result, pieces = _model_answer_stream(question, packed["notes"])
+    for chunk in pieces:
         yield {"kind": "delta", "text": chunk}
-    if holder.get("ok"):
+    if result["ok"]:
         yield {"kind": "done", "sources": sources}
         return
     yield {
         "kind": "replace",
-        "text": "本地模型这次没有根据 Wiki 资料算出结果。请再问一次。",
+        "text": result["error"] or "小谷这次没有根据 Wiki 资料算出结果。请再问一次。",
         "mode": "off",
         "sources": [],
     }

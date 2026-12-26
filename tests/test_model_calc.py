@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import unittest
+from unittest import mock
 
 from app.db import init_db
 
@@ -42,7 +44,8 @@ class ModelCalcRetrievalTest(unittest.TestCase):
     def test_ask_pipeline_does_not_return_prepared_compare_sentence(self) -> None:
         from app.ai import answer_question
 
-        result = answer_question("春天最贵的种子单价加上秋天最贵种子单价是多少")
+        with mock.patch.dict(os.environ, {"CHAT_PROVIDER": "ollama"}):  # 不去调用收费的云端接口
+            result = answer_question("春天最贵的种子单价加上秋天最贵种子单价是多少")
         answer = result.get("answer") or ""
         self.assertNotIn("按 Wiki 里春季秋季种子的购买价格比较", answer)
         self.assertNotIn("最贵的是蔓越莓种子，240 金", answer)

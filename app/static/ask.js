@@ -8,9 +8,10 @@
   const MODE_LABELS = {
     langchain: "由本地模型整理",
     ollama: "由本地模型整理",
+    cloud: "由 AI 根据 Wiki 资料整理",
     llm: "由在线模型整理",
     wiki: "来自 Wiki 原文整理",
-    off: "规则兜底",
+    off: "小谷提示",
   };
 
   function escapeHtml(text) {
@@ -47,7 +48,7 @@
     if (box && !box.textContent) {
       box.className = "ask-status";
       box.textContent = "检测中…";
-      box.title = "正在检查本地模型和检索库";
+      box.title = "正在检查小谷能不能用";
     }
   }
 
@@ -55,20 +56,15 @@
     const box = statusBox();
     if (!box) return;
     if (!status) return;
-    const ready = status.ollama && status.chat_ready && status.embed_ready && status.index_ready;
-    const warming = status.ollama && (!status.index_ready || !status.chat_ready || !status.embed_ready);
-    if (ready) {
+    // 检索用的是网站自己的 Wiki 库，所以只看写答案的模型能不能用。
+    if (status.chat_ready) {
       box.className = "ask-status ready";
       box.textContent = "小谷就绪";
-      box.title = "本地模型和 Wiki 检索库均已就绪";
-    } else if (warming) {
-      box.className = "ask-status warming";
-      box.textContent = "准备中";
-      box.title = status.index_ready ? "模型或索引未完全就绪" : "检索库正在写入，请稍后再试";
+      box.title = "可以提问";
     } else {
       box.className = "ask-status offline";
-      box.textContent = "本地模型未连接";
-      box.title = "Ollama 未启动或缺少模型，提问将走 Wiki 规则模式";
+      box.textContent = "小谷暂时不在";
+      box.title = "写答案的模型没有连上";
     }
   }
 
@@ -188,7 +184,8 @@
     return '<div class="sources"><strong>参考资料</strong><ul>' + links + "</ul></div>";
   }
 
-  function disclaimerHtml() {
+  function disclaimerHtml(mode) {
+    if (mode === "off") return ""; // 出错提示不是 AI 写的
     return '<p class="ask-disclaimer">本文字由AI生成，请注意辨别真伪。</p>';
   }
 
@@ -207,14 +204,14 @@
     result.innerHTML = modeLineHtml(mode, sources) + '<div class="answer"></div>' + sourcesHtml(sources);
   }
 
-  function setAnswerText(text, streaming) {
+  function setAnswerText(text, streaming, mode) {
     const result = resultBox();
     if (!result) return;
     const el = result.querySelector(".answer");
     if (!el) return;
     el.innerHTML =
       answerHtml(text) +
-      (streaming ? '<span class="stream-caret"></span>' : disclaimerHtml());
+      (streaming ? '<span class="stream-caret"></span>' : disclaimerHtml(mode));
   }
 
   function appendExtras() {
@@ -226,7 +223,7 @@
   function finalize(question, raw, mode, sources) {
     if (!raw || !raw.trim()) raw = "小谷这次没能生成回答，换个问法再试一次。";
     renderSkeleton(mode, sources);
-    setAnswerText(raw, false);
+    setAnswerText(raw, false, mode);
     appendExtras();
     saveTurn(question, raw, mode);
   }
@@ -244,7 +241,7 @@
       modeLineHtml(mode, sources) +
       '<div class="answer">' +
       answerHtml(data.answer) +
-      disclaimerHtml() +
+      disclaimerHtml(mode) +
       "</div>" +
       sourcesHtml(mode === "off" ? [] : sources) +
       extrasHtml();

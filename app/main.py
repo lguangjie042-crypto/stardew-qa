@@ -39,7 +39,7 @@ from .auth import (
     user_handle,
 )
 from .db import connect, init_db
-from . import captcha, email_codes, limits, mailer, moderation
+from . import captcha, chat_model, email_codes, limits, mailer, moderation
 from .limits import RateLimited
 from .moderation import Refused
 from .catalog import CATEGORY_ORDER, SECTIONS
@@ -1898,6 +1898,7 @@ def api_ask_status():
         "last_sync": last_sync(),
         "wiki_count": wiki_count(),
         "prefer_ollama": _prefer_ollama(),
+        "provider": chat_model.provider(),
     }
     try:
         names = ollama_model_names()
@@ -1907,6 +1908,8 @@ def api_ask_status():
             status["chat_ready"] = _model_ready(names, chat_model_name())
     except Exception:
         pass
+    if chat_model.provider() == "cloud":
+        status["chat_ready"] = not chat_model.unavailable()
     try:
         status["index_ready"] = index_is_current()
     except Exception:

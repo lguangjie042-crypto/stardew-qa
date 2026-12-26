@@ -7,12 +7,12 @@ from app import ai
 
 
 def _events(ok: bool, text: str) -> list[dict]:
-    holder = {"ok": ok, "text": text}
+    result = {"ok": ok, "text": text, "error": ""}
     packed = {"notes": "要点", "sources": [{"title": "农作物"}]}
     with (
-        mock.patch.object(ai, "_ollama_chat_ready", return_value=True),
+        mock.patch.object(ai.chat_model, "unavailable", return_value=""),
         mock.patch.object(ai, "_retrieve", return_value=packed),
-        mock.patch.object(ai, "_model_answer_stream", return_value=(holder, iter([text]))),
+        mock.patch.object(ai, "_model_answer_stream", return_value=(result, iter([text]))),
     ):
         return list(ai.stream_answer("有多少种农作物"))
 

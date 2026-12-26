@@ -278,7 +278,7 @@ class MailerTest(SiteCase):
         super().setUp()
         self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), FakeSmtp)
         self.server.mails = []
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         patch = mock.patch.dict(os.environ, {**MAIL_ON, "SMTP_PORT": str(self.server.server_address[1])})

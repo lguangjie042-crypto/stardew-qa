@@ -31,18 +31,17 @@ python -m uvicorn app.main:app --reload --port 8000
 
 ## AI
 
-问答固定经过四步：用小段在 Chroma 里检索，用 LangChain 的 `ParentDocumentRetriever` 取回该段所属的整篇 Wiki 原文，先让 Ollama 通读并归纳，再按问题写成完整答案。小段只负责命中。模型读到的是整篇原文。
+小谷回答一个问题分四步：在本地 Wiki 库（SQLite）里检索，整理成要点，让大模型只根据要点写答案，再检查答案里的数字和名称是不是都来自要点。通不过检查就不显示。
 
-子段按段落和句号切开，大约 400 字，相邻段重叠 80 字。父文档不做切分。
+大模型在 `.env` 里选，改完重启网站：
+
+- `CHAT_PROVIDER=cloud`：用阿里云百炼，填 `CLOUD_API_KEY` 和 `CLOUD_BASE_URL`，默认模型是 `qwen3.8-flash`，已关闭思考模式。服务器不用装 Ollama，也不用显卡。发出去的只有这一句问题和 Wiki 要点。
+- `CHAT_PROVIDER=ollama`：用本机模型，先运行 `ollama pull granite3.2:8b`。
+
+检查答题质量：
 
 ```powershell
-ollama pull nomic-embed-text
-ollama pull granite3.2:8b
-python -m app.rag
+python scripts/check_answers.py
 ```
 
-`python -m app.rag` 会打印篇数和子段数。Ollama 开着、嵌入模型在时，子段写入 `data/chroma`，全文写入 `data/parent_store`。网站启动后也会在后台补写。模型名可在 `.env` 里改 `OLLAMA_EMBED_MODEL` 和 `OLLAMA_MODEL`。
-
-默认先用规则整理「多少种 / 有哪些」这类带约束的题，再交给 Ollama。若要优先体验本地模型，在 `.env` 设 `ASK_PREFER_OLLAMA=1`；Ollama 失败或未就绪时仍回退到规则和 Wiki 原文。
-
-Ollama 没开时，提问仍用本地 Wiki 整理原文。若要改用 OpenAI 兼容接口润色这些原文，复制 `.env.example` 为 `.env` 并填写密钥。
+它会用当前选的模型回答 15 道验收题。用云端模型时会产生少量费用。
