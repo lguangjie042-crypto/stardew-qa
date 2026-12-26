@@ -30,6 +30,7 @@
   </div>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
+  {% if user and not user.recovery_ok %}<p class="error">{% if user.recovery_hash %}你的安全口令可能太短，容易被人猜中，请<a href="/me/settings#recovery">换成至少 8 位的</a>。{% else %}你还没有设置安全口令，忘记密码就找不回账号，请<a href="/me/settings#recovery">现在设置</a>。{% endif %}</p>{% endif %}
 </section>
 <script id="share-peers" type="application/json">{{ share_peers | tojson }}</script>
 <section class="card">
@@ -89,7 +90,7 @@ if (location.search.indexOf("removed=") >= 0 || location.search.indexOf("deleted
       <input type="hidden" name="next" value="{{ next_url }}">
       <label>用户名 <input name="username" required minlength="2" maxlength="16"></label>
       <label>密码 <input type="password" name="password" required minlength="6"></label>
-      <label>安全口令 <input name="recovery" required minlength="4" placeholder="忘记密码时用"></label>
+      <label>安全口令 <input name="recovery" required minlength="8" placeholder="至少 8 位，忘记密码时用"></label>
       <button class="btn" type="submit">创建账号</button>
     </form>
   </div>

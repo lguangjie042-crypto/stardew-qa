@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import secrets
+import unicodedata
 from datetime import datetime, timezone
 
 from fastapi import Request
@@ -52,6 +54,41 @@ AVATARS = [
 ]
 
 
+MIN_RECOVERY = 8
+_BLANK_LETTERS = {"\u115f", "\u1160", "\u3164", "\uffa0", "\u2800"}
+
+
+def session_secret() -> str:
+    """登录状态的签名密钥。没设或太短就不启动，否则别人可以伪造任何人的登录。"""
+    value = os.getenv("SESSION_SECRET", "").strip()
+    if len(value) < 32:
+        raise RuntimeError(
+            "请先在 .env 里设置至少 32 位的随机 SESSION_SECRET。可以用这条命令生成："
+            'python -c "import secrets; print(secrets.token_urlsafe(32))"'
+        )
+    return value
+
+
+def _name_error(username: str) -> str | None:
+    if not (2 <= len(username) <= 16):
+        return "用户名需要 2 到 16 个字符"
+    if any(
+        ch in _BLANK_LETTERS or (ch != " " and unicodedata.category(ch)[0] in "CZ") for ch in username
+    ):
+        return "用户名里不能有看不见的字符"
+    if username.startswith("@") or username.isdigit():
+        return "用户名不能以 @ 开头，也不能全是数字，免得和序号混淆"
+    return None
+
+
+def _recovery_error(recovery: str, *same: str) -> str | None:
+    if len(recovery) < MIN_RECOVERY:
+        return f"安全口令至少 {MIN_RECOVERY} 位，用来找回密码"
+    if len(set(recovery)) < 3 or recovery in same:
+        return "安全口令太容易猜，不能和用户名、密码相同，也不能只用一两个字符重复"
+    return None
+
+
 def user_handle(user_id: int | None) -> str:
     if not user_id:
         return ""
@@ -88,7 +125,7 @@ def get_user_by_id(user_id: int):
     conn = connect()
     row = conn.execute(
         """
-        SELECT id, username, created_at, avatar, recovery_hash, role,
+        SELECT id, username, created_at, avatar, recovery_hash, recovery_ok, role,
                COALESCE(disabled, 0) AS disabled
         FROM users WHERE id=?
         """,
@@ -119,19 +156,21 @@ def current_user(request: Request):
 def register_user(username: str, password: str, recovery: str = "") -> tuple[dict | None, str | None]:
     username = username.strip()
     recovery = recovery.strip()
-    if not (2 <= len(username) <= 16):
-        return None, "用户名需要 2 到 16 个字符"
+    error = _name_error(username)
+    if error:
+        return None, error
     if len(password) < 6:
         return None, "密码至少 6 位"
-    if len(recovery) < 4:
-        return None, "请设置至少 4 位安全口令，用来找回密码"
+    error = _recovery_error(recovery, username, password)
+    if error:
+        return None, error
     if get_user_by_name(username):
         return None, "这个用户名已经被占用"
     conn = connect()
     conn.execute(
         """
-        INSERT INTO users(username, password_hash, created_at, avatar, recovery_hash, role, disabled)
-        VALUES (?, ?, ?, ?, ?, 'user', 0)
+        INSERT INTO users(username, password_hash, created_at, avatar, recovery_hash, recovery_ok, role, disabled)
+        VALUES (?, ?, ?, ?, ?, 1, 'user', 0)
         """,
         (
             username,
@@ -154,9 +193,16 @@ def get_user_by_handle(handle: str):
     return get_user_by_id(int(raw))
 
 
-def login_user(username: str, password: str):
+def find_account(username: str):
     name = username.strip()
-    user = get_user_by_name(name) or get_user_by_handle(name)
+    return get_user_by_name(name) or get_user_by_handle(name)
+
+
+def login_user(username: str, password: str):
+    user = find_account(username)
+    # 用序号找到的记录不带密码，再按用户名取完整记录。
+    if user:
+        user = get_user_by_name(user["username"])
     if not user or not verify_password(password, user["password_hash"]):
         return None
     return user
@@ -164,8 +210,9 @@ def login_user(username: str, password: str):
 
 def change_username(user_id: int, new_name: str) -> str | None:
     new_name = new_name.strip()
-    if not (2 <= len(new_name) <= 16):
-        return "用户名需要 2 到 16 个字符"
+    error = _name_error(new_name)
+    if error:
+        return error
     existing = get_user_by_name(new_name)
     if existing and existing["id"] != user_id:
         return "这个用户名已经被占用"
@@ -213,10 +260,15 @@ def change_password(user_id: int, old_password: str, new_password: str) -> str |
 
 def set_recovery(user_id: int, recovery: str) -> str | None:
     recovery = recovery.strip()
-    if len(recovery) < 4:
-        return "安全口令至少 4 位"
     conn = connect()
-    conn.execute("UPDATE users SET recovery_hash=? WHERE id=?", (hash_password(recovery), user_id))
+    row = conn.execute("SELECT username, password_hash FROM users WHERE id=?", (user_id,)).fetchone()
+    error = _recovery_error(recovery, row["username"])
+    if not error and verify_password(recovery, row["password_hash"]):
+        error = "安全口令不能和密码相同"
+    if error:
+        conn.close()
+        return error
+    conn.execute("UPDATE users SET recovery_hash=?, recovery_ok=1 WHERE id=?", (hash_password(recovery), user_id))
     conn.commit()
     conn.close()
     return None

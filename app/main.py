@@ -23,16 +23,20 @@ from .auth import (
     change_password,
     change_username,
     current_user,
+    find_account,
     get_user_by_handle,
     is_admin,
     login_user,
     register_user,
     reset_password,
+    session_secret,
     set_avatar,
     set_recovery,
     user_handle,
 )
 from .db import connect, init_db
+from . import limits
+from .limits import RateLimited
 from .catalog import CATEGORY_ORDER, SECTIONS
 from .rag import (
     chat_model_name,
@@ -103,7 +107,7 @@ templates.env.filters["excerpt"] = excerpt
 app = FastAPI(title="星露谷问答社")
 app.add_middleware(
     SessionMiddleware,
-    secret_key=os.getenv("SESSION_SECRET", "stardew-qa-local-secret"),
+    secret_key=session_secret(),
     same_site="lax",
 )
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
@@ -172,6 +176,16 @@ def ctx(request: Request, **extra):
     return data
 
 
+@app.exception_handler(RateLimited)
+def rate_limited(request: Request, error: RateLimited):
+    headers = {"Retry-After": str(error.retry_after)}
+    if request.url.path.startswith("/api/") or wants_stay(request):
+        return JSONResponse({"ok": False, "detail": error.message}, status_code=429, headers=headers)
+    return templates.TemplateResponse(
+        request, "limited.html", ctx(request, message=error.message), status_code=429, headers=headers
+    )
+
+
 def require_admin(request: Request, next_url: str):
     user = current_user(request)
     if not user:
@@ -192,9 +206,12 @@ def now_iso() -> str:
 
 
 def safe_next(url: str, fallback: str) -> str:
-    if url.startswith("/") and not url.startswith("//"):
-        return url
-    return fallback
+    # 浏览器会把反斜杠当斜杠、忽略换行和制表符，「/\evil.com」也会跳到站外。
+    if not url.startswith("/") or url.startswith("//") or "\\" in url:
+        return fallback
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in url):
+        return fallback
+    return url
 
 
 def wants_stay(request: Request) -> bool:
@@ -441,6 +458,7 @@ def forum_create(request: Request, title: str = Form(...), body: str = Form(...)
     body = body.strip()[:4000]
     if not title or not body:
         return RedirectResponse("/forum/new", status_code=303)
+    limits.hit("post", user["id"], "发帖太频繁了，")
     conn = connect()
     conn.execute(
         "INSERT INTO posts(user_id, nickname, title, body, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -591,6 +609,11 @@ def share_post(request: Request, post_id: int, to: int = Form(...), next: str = 
     ).fetchone()
     sent = False
     if peer and talked:
+        try:
+            limits.hit("message", user["id"], "私信发得太频繁了，")
+        except RateLimited:
+            conn.close()
+            raise
         conn.execute(
             """
             INSERT INTO messages(sender_id, recipient_id, body, post_id, created_at, seen)
@@ -615,7 +638,6 @@ def add_comment(
     request: Request,
     post_id: int,
     body: str = Form(...),
-    nickname: str = Form(""),
     parent_id: str = Form(""),
 ):
     redirect = login_required(request, f"/forum/{post_id}")
@@ -623,9 +645,9 @@ def add_comment(
         return redirect
     user = current_user(request)
     body = body.strip()[:1200]
-    nickname = nickname.strip()[:16] or user["username"]
     if not body:
         return RedirectResponse(f"/forum/{post_id}", status_code=303)
+    limits.hit("comment", user["id"], "评论太频繁了，")
     parent = int(parent_id) if parent_id.isdigit() else None
     original = body
     matched = REPLY_MARK.match(body)
@@ -664,7 +686,7 @@ def add_comment(
         INSERT INTO comments(post_id, user_id, nickname, body, created_at, parent_id)
         VALUES (?, ?, ?, ?, ?, ?)
         """,
-        (post_id, user["id"], nickname, body, now_iso(), parent),
+        (post_id, user["id"], user["username"], body, now_iso(), parent),
     )
     conn.commit()
     new_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
@@ -813,7 +835,7 @@ def me_page(
             request,
             posts=posts,
             favorites=favorites,
-            next_url=next,
+            next_url=safe_next(next, "/"),
             error=error,
             notice=notice,
             removed=removed == "1",
@@ -832,6 +854,10 @@ def me_register(
     recovery: str = Form(""),
     next: str = Form("/"),
 ):
+    next = safe_next(next, "/me")
+    ip = limits.client_key(request)
+    limits.check("register_ok_ip", ip, "这个网络今天注册的账号太多了，")
+    limits.hit("register_try_ip", ip, "注册太频繁了，")
     user, error = register_user(username, password, recovery)
     if error:
         return templates.TemplateResponse(
@@ -839,8 +865,12 @@ def me_register(
             ctx(request, posts=[], next_url=next, error=error, notice=""),
             status_code=400,
         )
+    try:
+        limits.hit("register_ok_ip", ip, "")
+    except RateLimited:
+        pass  # 账号已经建好，同一瞬间的并发注册不再报错；下一次会被 check 拦住。
     request.session["user_id"] = user["id"]
-    return RedirectResponse(next or "/me", status_code=303)
+    return RedirectResponse(next, status_code=303)
 
 
 @app.post("/me/login")
@@ -850,6 +880,14 @@ def me_login(
     password: str = Form(...),
     next: str = Form("/"),
 ):
+    next = safe_next(next, "/me")
+    ip = limits.client_key(request)
+    target = find_account(username)
+    account = target["id"] if target else f"?{username.strip()[:16]}"
+    # 先记次数再验密码，同时发来的大量请求也算得准；登录成功就清掉。
+    limits.hit("login_ip", ip, "登录尝试太多了，")
+    limits.hit("login_user_ip", f"{account}|{ip}", "这个账号输错太多次了，")
+    limits.hit("login_user", account, "这个账号输错太多次了，")
     user = login_user(username, password)
     if not user:
         return templates.TemplateResponse(
@@ -863,8 +901,10 @@ def me_login(
             ctx(request, posts=[], next_url=next, error="这个账号已停用", notice=""),
             status_code=400,
         )
+    limits.forget("login_user_ip", f"{account}|{ip}")
+    limits.forget("login_user", account)
     request.session["user_id"] = user["id"]
-    return RedirectResponse(next or "/me", status_code=303)
+    return RedirectResponse(next, status_code=303)
 
 
 @app.post("/me/logout")
@@ -1239,6 +1279,11 @@ def chat_send(request: Request, peer_id: int, body: str = Form(...)):
     if not peer:
         conn.close()
         raise HTTPException(404, "没有这个账号")
+    try:
+        limits.hit("message", user["id"], "私信发得太频繁了，")
+    except RateLimited:
+        conn.close()
+        raise
     conn.execute(
         """
         INSERT INTO messages(sender_id, recipient_id, body, post_id, created_at, seen)
@@ -1261,6 +1306,7 @@ def me_password(
     if redirect:
         return redirect
     user = current_user(request)
+    limits.hit("password", user["id"], "改密码尝试太多次了，")
     error = change_password(user["id"], old_password, new_password)
     if error:
         return RedirectResponse(f"/me/settings?error={quote(error)}", status_code=303)
@@ -1293,6 +1339,11 @@ def forgot_submit(
     recovery: str = Form(...),
     new_password: str = Form(...),
 ):
+    target = find_account(username)
+    account = target["id"] if target else f"?{username.strip()[:16]}"
+    limits.hit("forgot_ip", limits.client_key(request), "找回密码尝试太多了，")
+    # 按账号锁，换网络也不能接着试；锁住时口令对了也不放行。
+    limits.hit("forgot_user", account, "这个账号的安全口令输错太多次，已暂时锁定，")
     error = reset_password(username, recovery, new_password)
     if error:
         return templates.TemplateResponse(
@@ -1300,6 +1351,7 @@ def forgot_submit(
             ctx(request, error=error, notice=""),
             status_code=400,
         )
+    limits.forget("forgot_user", account)
     return templates.TemplateResponse(
         "forgot.html",
         ctx(request, error="", notice="密码已重置，请用新密码登录。"),
@@ -1330,6 +1382,7 @@ class AskFeedback(BaseModel):
 
 @app.post("/api/ask")
 def api_ask(request: Request, payload: AskBody):
+    limits.limit_ask(request, current_user(request))
     question = payload.question.strip()
     previous = request.session.get("ask_last") or {}
     offset = int(previous.get("n") or 0) + 1 if previous.get("q") == question else 0
@@ -1339,6 +1392,7 @@ def api_ask(request: Request, payload: AskBody):
 
 @app.post("/api/ask/stream")
 def api_ask_stream(request: Request, payload: AskBody):
+    limits.limit_ask(request, current_user(request))
     question = payload.question.strip()
     previous = request.session.get("ask_last") or {}
     offset = int(previous.get("n") or 0) + 1 if previous.get("q") == question else 0
@@ -1369,7 +1423,8 @@ def api_ask_stream(request: Request, payload: AskBody):
 
 
 @app.post("/api/ask/feedback")
-def api_ask_feedback(payload: AskFeedback):
+def api_ask_feedback(request: Request, payload: AskFeedback):
+    limits.hit("feedback", limits.client_key(request), "反馈太频繁了，")
     conn = connect()
     conn.execute(
         "INSERT INTO ask_feedback(question, answer, mode, helpful, created_at) VALUES(?,?,?,?,?)",

@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}操作太频繁 · 星露谷问答社{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>先歇一会儿</h1>
+  <p class="error">{{ message }}</p>
+  <p class="muted">刚才的操作没有保存。按浏览器的返回键可以回到上一页。</p>
+  <p><a href="/">回首页</a></p>
+</section>
+{% endblock %}

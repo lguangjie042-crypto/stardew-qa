@@ -4,7 +4,8 @@ __pycache__/
 *.pyc
 .env
 data/app.db
-data/app.db-journal
+data/app.db-*
+data/app.db.bak-*
 data/chroma/
 data/chroma.stamp
 data/parent_store/

@@ -38,7 +38,7 @@ client_b = TestClient(app)
 def ensure(client, name):
     page = client.post(
         "/me/register",
-        data={"username": name, "password": "123456", "recovery": "口令口令", "next": "/forum"},
+        data={"username": name, "password": "123456", "recovery": "口令-自检-专用", "next": "/forum"},
         follow_redirects=True,
     )
     if page.status_code == 400:
@@ -62,7 +62,7 @@ post_id = int(post_url.rsplit("/", 1)[-1])
 
 root = client_b.post(
     f"/forum/{post_id}/comments",
-    data={"body": "楼层一级", "nickname": "路人乙"},
+    data={"body": "楼层一级", "nickname": "冒名"},
     follow_redirects=False,
 )
 assert root.status_code == 303
@@ -70,7 +70,7 @@ assert "thread=" not in root.headers["location"]
 
 nested = client_a.post(
     f"/forum/{post_id}/comments",
-    data={"body": "回复@路人乙：楼层二级", "nickname": a_name},
+    data={"body": f"回复@{b_name}：楼层二级", "nickname": a_name},
     follow_redirects=False,
 )
 assert nested.status_code == 303
@@ -78,14 +78,15 @@ assert "thread=" in nested.headers["location"]
 
 deeper = client_b.post(
     f"/forum/{post_id}/comments",
-    data={"body": "楼层三级", "nickname": "路人乙", "parent_id": ""},
+    data={"body": "楼层三级", "nickname": "冒名", "parent_id": ""},
     follow_redirects=True,
 )
 page = client_a.get(f"/forum/{post_id}")
 assert page.status_code == 200
 assert "楼层一级" in page.text
 assert "1条回复" in page.text or "2条回复" in page.text
-assert "@路人乙" in page.text
+assert f"@{b_name}" in page.text
+assert "冒名" not in page.text
 assert "帖子记在个人账号下" not in client_a.get("/forum").text
 assert "查找" in client_a.get("/forum").text
 assert "聊天" in page.text
@@ -100,7 +101,7 @@ assert rows[1]["parent_id"] == rows[0]["id"]
 assert rows[1]["body"] == "楼层二级"
 second_root = client_b.post(
     f"/forum/{post_id}/comments",
-    data={"body": "楼层另一条一级", "nickname": "路人乙"},
+    data={"body": "楼层另一条一级", "nickname": "冒名"},
     follow_redirects=False,
 )
 assert "thread=" not in second_root.headers["location"]

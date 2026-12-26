@@ -175,6 +175,14 @@ def init_db() -> None:
             helpful INTEGER NOT NULL,
             created_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS rate_hits (
+            scope TEXT NOT NULL,
+            who TEXT NOT NULL,
+            at REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS rate_hits_who ON rate_hits(scope, who, at);
+        CREATE INDEX IF NOT EXISTS rate_hits_at ON rate_hits(at);
         """
     )
     wiki_cols = [row[1] for row in conn.execute("PRAGMA table_info(wiki_pages)")]
@@ -196,7 +204,9 @@ def init_db() -> None:
         conn.execute("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0")
     conn.execute("UPDATE users SET role='user' WHERE role IS NULL OR role=''")
     conn.execute("UPDATE users SET disabled=0 WHERE disabled IS NULL")
-    conn.execute("UPDATE users SET role='admin' WHERE id=2 AND username='Sheldon'")
+    if "recovery_ok" not in user_cols:
+        # 1 表示安全口令是按现在的长度要求设的；老账号为 0，页面上会提醒更换。
+        conn.execute("ALTER TABLE users ADD COLUMN recovery_ok INTEGER NOT NULL DEFAULT 0")
     post_cols = [row[1] for row in conn.execute("PRAGMA table_info(posts)")]
     if "user_id" not in post_cols:
         conn.execute("ALTER TABLE posts ADD COLUMN user_id INTEGER")
