@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest import mock
 
-from app import ai, chat_model
+from app import ai, chat_model, db
 
 NOTES = "南瓜：秋季作物，13 天成熟。"
 KEY = "sk-test-only"
@@ -47,8 +49,11 @@ class CloudTest(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
-        chat_model._note_quota(False)
-        self.addCleanup(chat_model._note_quota, False)
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.addCleanup(setattr, db, "_DB_FILE", db._DB_FILE)
+        db._DB_FILE = Path(folder.name) / "test.db"
+        db.init_db()
         for patch in (
             mock.patch.dict(
                 os.environ,
@@ -105,16 +110,26 @@ class CloudTest(unittest.TestCase):
             self.assertNotIn(KEY, "".join(logs.output))
             self.assertNotIn("用户问的原话", "".join(logs.output))
 
-    def test_quota_notice_goes_away_after_a_good_answer_or_an_hour(self) -> None:
+    def test_quota_notice_stays_until_the_model_answers_again(self) -> None:
         self.ask(failure(401, "invalid_api_key"))
         self.assertFalse(chat_model.quota_out())
         self.ask(failure(403, "insufficient_quota"))
         self.assertTrue(chat_model.quota_out())
         self.ask(words("13 天成熟。"))
         self.assertFalse(chat_model.quota_out())
+
+    def test_quota_is_rechecked_now_and_then(self) -> None:
+        chat_model.recheck_quota()  # 额度没问题时不去试
         self.ask(failure(403, "insufficient_quota"))
-        with mock.patch.object(chat_model, "QUOTA_MEMORY", 0):
-            self.assertFalse(chat_model.quota_out())
+        chat_model.recheck_quota()  # 刚确认过，也不去试
+        self.assertEqual(len(self.server.seen), 1)
+        with mock.patch.object(chat_model, "QUOTA_RECHECK", 0):
+            self.server.plan[:] = [failure(403, "insufficient_quota"), words("好", end="length")]
+            chat_model.recheck_quota()
+            self.assertTrue(chat_model.quota_out())
+            chat_model.recheck_quota()
+        self.assertFalse(chat_model.quota_out())
+        self.assertEqual(self.server.seen[-1][2]["max_completion_tokens"], 1)
 
     def test_blocked_content_has_its_own_message(self) -> None:
         self.assertIn("换个说法", self.ask(failure(400, "data_inspection_failed"))["answer"])

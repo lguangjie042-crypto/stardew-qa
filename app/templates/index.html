@@ -29,14 +29,37 @@
 
 <section class="card">
   {% if sync_error %}<p class="error">{{ sync_error }}</p>{% endif %}
-  <div class="row">
+  <div class="row" id="wiki-sync">
     <h2>Wiki 资料</h2>
     {% if is_admin %}
     <form action="/wiki/sync" method="post">
-      <button class="btn" type="submit">同步官方 Wiki</button>
+      <button class="btn" type="submit" {% if sync_state.running %}disabled{% endif %}>同步官方 Wiki</button>
     </form>
     {% endif %}
   </div>
+  {% if is_admin %}
+  <p id="sync-text" role="status" class="{{ 'error' if sync_state.error else 'muted' }}">{{ sync_state.error or sync_state.text or ("上次同步：" ~ (last_sync | forum_when) if last_sync else "还没有同步过") }}</p>
+  {% if sync_state.running %}
+  <script>
+    (function () {
+      var line = document.getElementById("sync-text");
+      function look() {
+        if (!line.isConnected) return;
+        fetch("/api/wiki/sync", { credentials: "same-origin" })
+          .then(function (res) { return res.json(); })
+          .then(function (now) {
+            line.textContent = now.error || now.text;
+            line.className = now.error ? "error" : "muted";
+            if (now.running) setTimeout(look, 1500);
+            else document.querySelector("#wiki-sync button").disabled = false;
+          })
+          .catch(function () { setTimeout(look, 5000); });
+      }
+      setTimeout(look, 1000);
+    })();
+  </script>
+  {% endif %}
+  {% endif %}
   <form class="search" action="/wiki" method="get">
     <input name="q" value="{{ q }}" placeholder="搜索作物、村民、地点…">
     <button class="btn gold" type="submit">搜索</button>

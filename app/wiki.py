@@ -912,34 +912,6 @@ def refresh_incomplete_layouts() -> dict:
     }
 
 
-def sync_official_wiki() -> dict:
-    titles = load_core_titles()
-    with _client() as client:
-        try:
-            groups = collect_group_map(client)
-        except httpx.HTTPError:
-            groups = {title: hub_group(title) or "其他" for title in all_hub_titles()}
-        set_group_map(groups)
-        titles.extend(groups)
-        pages = fetch_pages(client, titles)
-    total = upsert_pages(pages) if pages else wiki_count()
-    conn = connect()
-    for en_title, zh_title in ZH_TITLES.items():
-        conn.execute(
-            "UPDATE wiki_pages SET display_title=? WHERE title=?",
-            (zh_title, en_title),
-        )
-    conn.execute(
-        "INSERT INTO meta(key, value) VALUES('last_sync', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        (datetime.now(timezone.utc).isoformat(timespec="seconds"),),
-    )
-    conn.commit()
-    conn.close()
-    recategorize_all()
-    clear_title_cache()
-    return {"fetched": len(pages), "total": total, "source": WIKI_SITE}
-
-
 def wiki_count() -> int:
     conn = connect()
     n = conn.execute("SELECT COUNT(*) FROM wiki_pages").fetchone()[0]

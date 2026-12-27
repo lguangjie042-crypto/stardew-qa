@@ -31,7 +31,7 @@ python -m uvicorn app.main:app --reload --port 8000
 
 浏览器打开 http://127.0.0.1:8000
 
-首次 `python -m app.ingest` 会从 `https://zh.stardewvalleywiki.com/mediawiki/api.php` 拉取核心条目和分类页面。也可以在网站上点「同步官方 Wiki」。
+首次 `python -m app.ingest` 会从 `https://zh.stardewvalleywiki.com/mediawiki/api.php` 拉取核心条目和分类页面。也可以用管理员账号在网站上点「同步官方 Wiki」，它在后台只更新改过的条目。官方 Wiki 有时要求真人验证，会拒绝程序下载，这时页面会说明原因，现有资料照常可用。
 
 ## AI
 

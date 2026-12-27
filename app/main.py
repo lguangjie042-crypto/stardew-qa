@@ -41,7 +41,7 @@ from .auth import (
     user_handle,
 )
 from .db import connect, db_file, init_db
-from . import answer_cache, captcha, chat_model, email_codes, limits, mailer, moderation
+from . import answer_cache, captcha, chat_model, email_codes, limits, mailer, moderation, wiki_sync
 from .limits import RateLimited
 from .moderation import Refused
 from .catalog import CATEGORY_ORDER, SECTIONS
@@ -59,7 +59,6 @@ from .wiki import (
     last_sync,
     list_pages,
     recategorize_all,
-    sync_official_wiki,
     wiki_count,
 )
 
@@ -338,6 +337,7 @@ def wiki_index(request: Request, q: str = "", cat: str = "", p: int = 1, sync: s
             p=page_no,
             total=total,
             page_size=page_size,
+            sync_state=wiki_sync.state(),
             sync_error="只有管理员可以同步官方 Wiki" if sync == "forbidden" else "",
         ),
     )
@@ -364,14 +364,21 @@ def wiki_detail(request: Request, pageid: int):
 
 
 @app.post("/wiki/sync")
-def wiki_sync(request: Request):
+def start_wiki_sync(request: Request):
     user = current_user(request)
     if not user:
         return RedirectResponse("/me?next=/wiki", status_code=303)
     if not is_admin(user):
         return RedirectResponse("/wiki?sync=forbidden", status_code=303)
-    sync_official_wiki()
-    return RedirectResponse("/wiki", status_code=303)
+    wiki_sync.start()
+    return RedirectResponse("/wiki#wiki-sync", status_code=303)
+
+
+@app.get("/api/wiki/sync")
+def wiki_sync_state(request: Request):
+    if not is_admin(current_user(request)):
+        raise HTTPException(403, "只有管理员可以查看")
+    return wiki_sync.state()
 
 
 def forum_posts(conn, viewer_id: int | None, date: str, author: str, content: str):
@@ -1970,7 +1977,7 @@ def api_ask_feedback(request: Request, payload: AskFeedback):
 
 
 @app.get("/api/ask/status")
-def api_ask_status():
+def api_ask_status(tasks: BackgroundTasks):
     status = {
         "ollama": False,
         "embed_ready": False,
@@ -1984,6 +1991,8 @@ def api_ask_status():
     if chat_model.provider() == "cloud":
         status["chat_ready"] = not chat_model.unavailable()
         status["quota_out"] = chat_model.quota_out()
+        if status["quota_out"]:
+            tasks.add_task(chat_model.recheck_quota)  # 先回页面，再在后台试
         return status
     try:
         names = ollama_model_names()

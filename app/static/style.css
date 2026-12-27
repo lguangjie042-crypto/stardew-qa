@@ -1195,7 +1195,7 @@ body.landing .valley-moon.is-face {
   background-image: url("/static/valley-moon-face.png?v=4");
 }
 body.landing .valley-moon.is-face.is-blink {
-  background-image: url("/static/valley-moon-blink.png?v=4");
+  background-image: url("/static/valley-moon-blink.png?v=5");
 }
 body.landing .valley-moon:hover { filter: brightness(1.16); }
 body.landing .valley-moon:active { filter: brightness(1.32); }
@@ -1424,20 +1424,7 @@ body.landing .valley-glow {
   pointer-events: none;
   transition: opacity 0.28s ease, background 0.15s ease, transform 0.15s ease;
 }
-.valley-carousel-prev::before,
-.valley-carousel-next::before {
-  font-family: inherit;
-  font-size: 30px;
-  line-height: 30px;
-}
-.valley-carousel-prev::before {
-  content: "\2039";
-  transform: translate(8.7px, -0.8px);
-}
-.valley-carousel-next::before {
-  content: "\203a";
-  transform: translate(9.8px, -0.8px);
-}
+.valley-carousel-btn svg { display: block; width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.6; }
 .valley-carousel-prev { left: 10px; }
 .valley-carousel-next { right: 10px; }
 .valley-carousel:hover .valley-carousel-btn,
