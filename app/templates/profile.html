@@ -25,7 +25,7 @@
   <h2>帖子</h2>
   <ul class="list">
     {% for p in posts %}
-    <li {% if user and user.id == profile.id %}{{ own_post(p.id, "/u/" ~ ("%04d"|format(profile.id))) }}{% endif %}><a href="/forum/{{ p.id }}">{{ p.title }}</a>{% if p.pending %} <span class="pending-tag">审核中</span>{% endif %}<span class="muted">{{ p.created_at }}</span></li>
+    <li {% if user and user.id == profile.id %}{{ own_post(p.id, "/u/" ~ ("%04d"|format(profile.id))) }}{% endif %}><a href="/forum/{{ p.id }}">{{ p.title }}</a>{% if p.pending %} <span class="pending-tag">审核中</span>{% endif %}<span class="muted">{{ p.created_at | forum_when }}</span></li>
     {% else %}
     <li>还没有发过帖。</li>
     {% endfor %}

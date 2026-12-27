@@ -47,6 +47,8 @@ class CloudTest(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
+        chat_model._note_quota(False)
+        self.addCleanup(chat_model._note_quota, False)
         for patch in (
             mock.patch.dict(
                 os.environ,
@@ -97,10 +99,22 @@ class CloudTest(unittest.TestCase):
             self.server.seen.clear()
             with self.assertLogs(chat_model.log, "ERROR") as logs:
                 reply = self.ask(failure(status, code))
-            self.assertEqual((reply["answer"], len(self.server.seen)), (chat_model.BUSY, 1), code)
+            told = chat_model.BUSY if status == 401 else chat_model.NO_QUOTA
+            self.assertEqual((reply["answer"], len(self.server.seen)), (told, 1), code)
             self.assertIn(code, "".join(logs.output))
             self.assertNotIn(KEY, "".join(logs.output))
             self.assertNotIn("用户问的原话", "".join(logs.output))
+
+    def test_quota_notice_goes_away_after_a_good_answer_or_an_hour(self) -> None:
+        self.ask(failure(401, "invalid_api_key"))
+        self.assertFalse(chat_model.quota_out())
+        self.ask(failure(403, "insufficient_quota"))
+        self.assertTrue(chat_model.quota_out())
+        self.ask(words("13 天成熟。"))
+        self.assertFalse(chat_model.quota_out())
+        self.ask(failure(403, "insufficient_quota"))
+        with mock.patch.object(chat_model, "QUOTA_MEMORY", 0):
+            self.assertFalse(chat_model.quota_out())
 
     def test_blocked_content_has_its_own_message(self) -> None:
         self.assertIn("换个说法", self.ask(failure(400, "data_inspection_failed"))["answer"])

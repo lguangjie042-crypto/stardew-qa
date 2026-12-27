@@ -1983,6 +1983,7 @@ def api_ask_status():
     }
     if chat_model.provider() == "cloud":
         status["chat_ready"] = not chat_model.unavailable()
+        status["quota_out"] = chat_model.quota_out()
         return status
     try:
         names = ollama_model_names()

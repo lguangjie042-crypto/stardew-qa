@@ -130,6 +130,13 @@ class PublicPageTest(SiteCase):
         self.assertIn('href="/privacy"', text)
         self.assertIn("京ICP备00000000号", text)
 
+    def test_donate_link_shows_only_with_a_safe_address(self) -> None:
+        for url, shown in (("", False), ("javascript:alert(1)", False), ("https://example.com/me", True)):
+            with mock.patch.dict(os.environ, {"SITE_DONATE_URL": url}):
+                text = self.client().get("/privacy").text
+            self.assertEqual("为爱发电" in text, shown, url)
+            self.assertEqual(f'href="{url}"' in text, shown, url)
+
     def test_api_docs_are_not_public(self) -> None:
         for path in ("/docs", "/redoc", "/openapi.json"):
             self.assertEqual(self.client().get(path).status_code, 404)

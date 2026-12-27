@@ -74,22 +74,23 @@ if (location.search.indexOf("removed=") >= 0 || location.search.indexOf("deleted
 </script>
 {% endif %}
 {% else %}
-<section class="card">
+<section class="card auth">
   <h1>登录或注册</h1>
   <p class="muted">论坛发帖需要账号。注册时请同时设安全口令，方便找回密码。</p>
   {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
-  <div class="grid two">
-    <form method="post" action="/me/login" class="stack">
-      <h2>登录</h2>
+  {% set new_here = typed_name is defined %}
+  <input type="radio" name="tab" id="tab-login" autocomplete="off" {% if not new_here %}checked{% endif %}>
+  <input type="radio" name="tab" id="tab-register" autocomplete="off" {% if new_here %}checked{% endif %}>
+  <div class="auth-tabs"><label for="tab-login">登录</label><label for="tab-register">注册</label></div>
+    <form method="post" action="/me/login" class="stack auth-login">
       <input type="hidden" name="next" value="{{ next_url }}">
       <label>用户名或序号 <input name="username" required maxlength="16" placeholder="用户名或 @0001"></label>
       <label>密码 <input type="password" name="password" required></label>
       <button class="btn gold" type="submit">登录</button>
       <a class="tiny" href="/me/forgot">忘记密码</a>
     </form>
-    <form method="post" action="/me/register" class="stack">
-      <h2>注册</h2>
+    <form method="post" action="/me/register" class="stack auth-register">
       <input type="hidden" name="next" value="{{ next_url }}">
       <label>用户名 <input name="username" required minlength="2" maxlength="16" value="{{ typed_name|default('') }}"></label>
       <label>密码 <input type="password" name="password" required minlength="6"></label>
@@ -102,9 +103,8 @@ if (location.search.indexOf("removed=") >= 0 || location.search.indexOf("deleted
         <button class="text-btn" type="button" id="captcha-next">换一张</button>
       </div>
       <label class="agree"><input type="checkbox" name="agree" value="1" required> <span>我看过并同意<a href="/privacy" target="_blank">隐私说明</a></span></label>
-      <button class="btn" type="submit">创建账号</button>
+      <button class="btn gold" type="submit">创建账号</button>
     </form>
-  </div>
 </section>
 <script>
 document.getElementById("captcha-next").addEventListener("click", function () {

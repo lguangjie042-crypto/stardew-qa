@@ -16,6 +16,12 @@ import httpx
 MAX_TOKENS = 1000
 PLAIN_TEXT = "只用普通文字回答，不要用 Markdown 符号。"  # 网页会原样显示星号和井号
 BUSY = "小谷暂时连不上，请过一会儿再试。"
+NO_QUOTA = (
+    "本站不盈利，小谷的模型额度暂时用完了，这个问题要等额度补上才能回答。"
+    "数量、名单、价格、送礼喜好和营业时间，现在还能照常查。"
+)
+QUOTA_MEMORY = 3600  # 额度用完的提示最多挂一小时；期间有一次答成了就马上撤掉
+_quota_out_at: float | None = None
 log = logging.getLogger("uvicorn.error")
 # 所有提问共用，不用每次重新建立加密连接。
 _http = httpx.Client(timeout=httpx.Timeout(30.0, connect=5.0), limits=httpx.Limits(keepalive_expiry=60))
@@ -28,6 +34,16 @@ class ChatError(Exception):
         super().__init__(message)
         self.message = message
         self.retry = retry
+
+
+def quota_out() -> bool:
+    """最近一次调用云端模型时，额度是不是用完了。"""
+    return _quota_out_at is not None and time.monotonic() - _quota_out_at < QUOTA_MEMORY
+
+
+def _note_quota(out: bool) -> None:
+    global _quota_out_at
+    _quota_out_at = time.monotonic() if out else None
 
 
 def _setting(name: str, default: str = "") -> str:
@@ -129,6 +145,7 @@ def _cloud(system: str, user: str) -> Iterator[str]:
                 for choice in event.get("choices") or []:
                     text = (choice.get("delta") or {}).get("content")
                     if text:
+                        _note_quota(False)
                         yield text
                     finished = choice.get("finish_reason") or finished
     except (httpx.HTTPError, httpx.InvalidURL, ValueError) as error:
@@ -157,5 +174,6 @@ def _failure(status: int, text: str) -> ChatError:
         return ChatError("这个问题小谷没法回答，请换个说法，只问星露谷里的事。")
     if any(mark in lowered for mark in ("arrearage", "freetieronly", "insufficient_quota")):
         log.error("百炼账号欠费或免费额度用完，请到阿里云控制台处理")
-        return ChatError()
+        _note_quota(True)
+        return ChatError(NO_QUOTA)
     return ChatError(retry=status == 429 or status >= 500)

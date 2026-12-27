@@ -1,31 +1,30 @@
 {% extends "base.html" %}
 {% block title %}维基 · 星露谷问答社{% endblock %}
 {% block content %}
-<section class="hero" id="ask">
+<section class="hero ask" id="ask">
   <div class="ask-head">
+    <img src="/static/pumpkin.png?v=2" alt="">
     <h1>存在疑问？问小谷！</h1>
-    <span id="ask-status" class="ask-status" aria-live="polite"></span>
   </div>
-  <form id="ask-form" class="stack" action="/wiki" method="post">
-    <label>你的问题：
-      <textarea id="question" name="question" rows="3" required placeholder="例如：有多少种水果？阿比盖尔喜欢什么礼物？"></textarea>
-    </label>
-    <div class="ask-samples">
-      <span class="ask-samples-label">试试问：</span>
+  <div id="ask-log" class="ask-log" role="log" aria-label="和小谷的对话" tabindex="0" hidden></div>
+  <form id="ask-form" action="/wiki" method="post">
+    <div class="ask-box">
+      <textarea id="question" name="question" rows="2" maxlength="500" required aria-label="你的问题" placeholder="例如：有多少种水果？阿比盖尔喜欢什么礼物？"></textarea>
+      <div class="ask-bar">
+        <span id="ask-status" class="ask-status" aria-live="polite"></span>
+        <button class="text-btn" type="button" id="ask-new" hidden>新对话</button>
+        <button class="ask-round stop" type="button" id="ask-cancel" title="停止" aria-label="停止" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"></rect></svg></button>
+        <button class="ask-round" type="submit" title="发送" aria-label="发送"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"></path></svg></button>
+      </div>
+    </div>
+    <div class="ask-samples" id="ask-samples">
       <button type="button" class="ask-chip" data-question="阿比盖尔喜欢什么礼物">阿比盖尔喜欢什么礼物</button>
       <button type="button" class="ask-chip" data-question="春季可以种什么作物">春季可以种什么作物</button>
       <button type="button" class="ask-chip" data-question="温室怎么解锁">温室怎么解锁</button>
       <button type="button" class="ask-chip" data-question="有多少种鱼">有多少种鱼</button>
     </div>
-    <div class="ask-actions">
-      <button class="btn gold" type="submit">开始整理回答</button>
-      <button class="btn" type="button" id="ask-cancel" disabled>取消</button>
-    </div>
   </form>
-  <div id="result" class="result">
-    <p class="ask-hint">在上方输入问题，小谷会根据已同步的 Wiki 资料整理回答。</p>
-    <p class="ask-hint">数量、名单、价格、送礼喜好和营业时间直接查 Wiki，不限次；其他问题由 AI 回答，每人每天 {{ ai_per_person }} 次，别人问过的不算。</p>
-  </div>
+  <p class="ask-hint">每句单独回答，请把名字写全，别用“它”。查数量、名单、价格、礼物和营业时间不限次；其他问题由 AI 回答，每人每天 {{ ai_per_person }} 次，别人问过的不算。</p>
 </section>
 
 <section class="card">

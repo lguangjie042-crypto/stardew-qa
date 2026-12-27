@@ -61,6 +61,7 @@ sudo nano /opt/stardew-qa/.env
 | `ASK_AI_PER_PERSON`、`ASK_DAILY_LIMIT` | 每人每天、全站每天最多用 AI 回答几次，默认 3 和 500。想少花钱就调小 |
 | `SITE_CONTACT` | 隐私说明里公开显示的联系方式，别用私人邮箱 |
 | `SITE_ICP` | 备案号，备案下来后再填 |
+| `SITE_DONATE_URL` | 爱发电主页网址，填了页脚才有「为爱发电」链接 |
 | `SMTP_*` | 发邮件的设置，填了才能用邮箱找回密码 |
 | `BACKUP_OSS_*` | 异地备份，见第 5 步 |
 
