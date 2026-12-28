@@ -1,22 +1,31 @@
 {% extends "base.html" %}
+{% from "bits.html" import own_post %}
 {% block title %}{{ profile.username }} · 星露谷问答社{% endblock %}
 {% block content %}
 <section class="card">
   <div class="row">
     <h1><span class="avatar">{{ avatar_emoji(profile.avatar) }}</span> {{ profile.username }} <span class="handle">{{ user_handle(profile.id) }}</span></h1>
-    {% if user and user.id != profile.id %}
-    <a class="btn gold" href="/chat/{{ profile.id }}">私聊</a>
+    {% if profile.closed %}
+    {% elif user and user.id != profile.id %}
+    <div class="actions">
+      <a class="btn gold" href="/chat/{{ profile.id }}">私聊</a>
+      <form method="post" action="/u/{{ profile.id }}/block">
+        <input type="hidden" name="on" value="{{ 0 if blocked else 1 }}">
+        <button class="btn" type="submit">{% if blocked %}解除拉黑{% else %}拉黑{% endif %}</button>
+      </form>
+    </div>
     {% elif not user %}
     <a class="btn gold" href="/me?next=/u/{{ '%04d'|format(profile.id) }}">登录后私聊</a>
     {% endif %}
   </div>
-  <p class="muted">这个序号不会随用户名改变。发帖时写 {{ user_handle(profile.id) }} 就能提到 TA。</p>
+  <p class="muted">{% if profile.closed %}这个账号已经注销，不能再登录，也收不到私信。{% else %}这个序号不会随用户名改变。发帖时写 {{ user_handle(profile.id) }} 就能提到 TA。{% endif %}</p>
+  {% if blocked %}<p class="error">你已拉黑 TA。TA 不能再给你发私信，TA 的评论、提到和点赞也不会再提醒你。</p>{% endif %}
 </section>
 <section class="card">
   <h2>帖子</h2>
   <ul class="list">
     {% for p in posts %}
-    <li><a href="/forum/{{ p.id }}">{{ p.title }}</a><span class="muted">{{ p.created_at }}</span></li>
+    <li {% if user and user.id == profile.id %}{{ own_post(p.id, "/u/" ~ ("%04d"|format(profile.id))) }}{% endif %}><a href="/forum/{{ p.id }}">{{ p.title }}</a>{% if p.pending %} <span class="pending-tag">审核中</span>{% endif %}<span class="muted">{{ p.created_at | forum_when }}</span></li>
     {% else %}
     <li>还没有发过帖。</li>
     {% endfor %}

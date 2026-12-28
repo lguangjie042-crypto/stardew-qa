@@ -1,16 +1,19 @@
 (function () {
   const DRAFT_KEY = "stardew-ask-draft";
-  const HISTORY_KEY = "stardew-ask-history";
+  const CHAT_KEY = "stardew-ask-chat"; // 只存在这个标签页里，关掉就没了
+  const KEEP_TURNS = 20;
   let busy = false;
   let active = null;
-  let lastTurn = null; // { question, answer, mode }，供反馈接口使用
+  let reply = null; // 正在写的那条回答
+  let follow = true; // 用户自己滚动后，就不再跟着新内容滚
 
   const MODE_LABELS = {
     langchain: "由本地模型整理",
     ollama: "由本地模型整理",
+    cloud: "由 AI 根据 Wiki 资料整理",
     llm: "由在线模型整理",
-    wiki: "来自 Wiki 原文整理",
-    off: "规则兜底",
+    wiki: "直接查自 Wiki，没有用 AI",
+    off: "小谷提示",
   };
 
   function escapeHtml(text) {
@@ -25,7 +28,11 @@
   }
 
   function resultBox() {
-    return document.getElementById("result");
+    return reply;
+  }
+
+  function logBox() {
+    return document.getElementById("ask-log");
   }
 
   function cancelBtn() {
@@ -47,7 +54,7 @@
     if (box && !box.textContent) {
       box.className = "ask-status";
       box.textContent = "检测中…";
-      box.title = "正在检查本地模型和检索库";
+      box.title = "正在检查小谷能不能用";
     }
   }
 
@@ -55,20 +62,19 @@
     const box = statusBox();
     if (!box) return;
     if (!status) return;
-    const ready = status.ollama && status.chat_ready && status.embed_ready && status.index_ready;
-    const warming = status.ollama && (!status.index_ready || !status.chat_ready || !status.embed_ready);
-    if (ready) {
+    // 检索用的是网站自己的 Wiki 库，所以只看写答案的模型能不能用。
+    if (status.quota_out) {
+      box.className = "ask-status warming";
+      box.textContent = "模型额度用完了，还能查资料";
+      box.title = "本站不盈利，要等额度补上，AI 才能继续回答";
+    } else if (status.chat_ready) {
       box.className = "ask-status ready";
       box.textContent = "小谷就绪";
-      box.title = "本地模型和 Wiki 检索库均已就绪";
-    } else if (warming) {
-      box.className = "ask-status warming";
-      box.textContent = "准备中";
-      box.title = status.index_ready ? "模型或索引未完全就绪" : "检索库正在写入，请稍后再试";
+      box.title = "可以提问";
     } else {
       box.className = "ask-status offline";
-      box.textContent = "本地模型未连接";
-      box.title = "Ollama 未启动或缺少模型，提问将走 Wiki 规则模式";
+      box.textContent = "小谷暂时不在";
+      box.title = "写答案的模型没有连上";
     }
   }
 
@@ -93,41 +99,85 @@
     } catch (_) {}
   }
 
-  function loadHistory() {
+  function clearDraft() {
     try {
-      const raw = JSON.parse(sessionStorage.getItem(HISTORY_KEY) || "[]");
-      return Array.isArray(raw) ? raw.slice(-3) : [];
+      sessionStorage.removeItem(DRAFT_KEY);
+    } catch (_) {}
+  }
+
+  function loadTurns() {
+    try {
+      const raw = JSON.parse(sessionStorage.getItem(CHAT_KEY) || "[]");
+      return Array.isArray(raw) ? raw : [];
     } catch (_) {
       return [];
     }
   }
 
-  function saveTurn(question, answer, mode) {
+  function saveTurn(question, answer, mode, sources) {
     if (!question || !answer) return;
+    const turn = { q: question, a: String(answer), mode: mode || "", sources: sources || [] };
+    if (reply) reply.askTurn = turn; // 点「有帮助」时用
     try {
-      const turns = loadHistory();
-      turns.push({ q: String(question).slice(0, 200), a: String(answer).slice(0, 400) });
-      sessionStorage.setItem(HISTORY_KEY, JSON.stringify(turns.slice(-3)));
+      sessionStorage.setItem(CHAT_KEY, JSON.stringify(loadTurns().concat(turn).slice(-KEEP_TURNS)));
     } catch (_) {}
-    lastTurn = { question: question, answer: String(answer || ""), mode: mode || "" };
+  }
+
+  /* ---------- 对话记录 ---------- */
+
+  function showChat(on) {
+    const log = logBox();
+    if (log) log.hidden = !on;
+    const samples = document.getElementById("ask-samples");
+    if (samples) samples.hidden = on;
+    const fresh = document.getElementById("ask-new");
+    if (fresh) fresh.hidden = !on;
+  }
+
+  // 新的一问一答排在最下面，返回放回答的那一格。
+  function addTurn(question) {
+    const turn = document.createElement("div");
+    turn.className = "ask-turn";
+    turn.innerHTML =
+      '<p class="ask-mine"></p><div class="ask-reply"><img src="/static/pumpkin.png?v=2" alt="小谷"><div class="result"></div></div>';
+    turn.querySelector(".ask-mine").textContent = question;
+    logBox().appendChild(turn);
+    showChat(true);
+    return turn.querySelector(".result");
+  }
+
+  // 短回答滚到底，长回答停在问题那一行，从头读起。
+  function scrollToReply() {
+    const log = logBox();
+    if (!follow || !log || !reply || !log.contains(reply)) return;
+    const turn = reply.closest(".ask-turn");
+    log.scrollTop += turn.getBoundingClientRect().top - log.getBoundingClientRect().top - 4;
+  }
+
+  function restoreChat() {
+    const log = logBox();
+    if (!log || log.childElementCount) return;
+    const turns = loadTurns();
+    showChat(turns.length > 0);
+    turns.forEach(function (turn) {
+      reply = addTurn(turn.q);
+      reply.innerHTML = resultHtml(turn.a, turn.mode, turn.sources);
+      reply.askTurn = turn;
+    });
+    follow = true;
+    scrollToReply();
   }
 
   /* ---------- 忙碌状态与加载动画 ---------- */
 
-  function setBusy(form, on) {
-    busy = on;
-    const btn = submitBtn(form);
-    if (btn) {
-      btn.disabled = on;
-      btn.textContent = on ? "小谷思考中…" : "开始整理回答";
-    }
+  // 回答时，发送按钮换成停止按钮。
+  function showBusy() {
+    const btn = submitBtn(document.getElementById("ask-form"));
+    if (btn) btn.hidden = busy;
     const cancel = cancelBtn();
-    if (cancel) {
-      cancel.disabled = !on;
-      cancel.classList.toggle("ghost", !on);
-    }
-    const box = questionBox();
-    if (box) box.readOnly = on;
+    if (cancel) cancel.disabled = !busy;
+    const fresh = document.getElementById("ask-new");
+    if (fresh) fresh.disabled = busy;
   }
 
   function renderLoading(text) {
@@ -138,6 +188,7 @@
       '<span class="loading-dots" aria-hidden="true"></span>' +
       '<p class="loading-text">' + escapeHtml(text || "小谷正在根据你的问题思考…") + "</p>" +
       "</div>";
+    scrollToReply();
   }
 
   function setLoadingText(text) {
@@ -151,6 +202,8 @@
     const result = resultBox();
     if (!result) return;
     result.innerHTML = '<p class="error">' + escapeHtml(text) + "</p>";
+    result.failed = true;
+    scrollToReply();
   }
 
   /* ---------- 渲染答案 ---------- */
@@ -188,9 +241,13 @@
     return '<div class="sources"><strong>参考资料</strong><ul>' + links + "</ul></div>";
   }
 
+  function disclaimerHtml(mode) {
+    if (mode === "off" || mode === "wiki") return ""; // 出错提示和直接查到的答案不是 AI 写的
+    return '<p class="ask-disclaimer">本文字由AI生成，请注意辨别真伪。</p>';
+  }
+
   function extrasHtml() {
     return (
-      '<p class="ask-followup">可以接着追问（比如「那夏天呢」），小谷会记得最近几轮对话。</p>' +
       '<div class="ask-feedback"><span>这个回答有帮助吗？</span>' +
       '<button type="button" class="ask-fb-btn" data-helpful="1">有帮助</button>' +
       '<button type="button" class="ask-fb-btn" data-helpful="0">没帮助</button>' +
@@ -204,45 +261,41 @@
     result.innerHTML = modeLineHtml(mode, sources) + '<div class="answer"></div>' + sourcesHtml(sources);
   }
 
-  function setAnswerText(text, streaming) {
+  function setAnswerText(text, streaming, mode) {
     const result = resultBox();
     if (!result) return;
     const el = result.querySelector(".answer");
     if (!el) return;
-    el.innerHTML = answerHtml(text) + (streaming ? '<span class="stream-caret"></span>' : "");
+    el.innerHTML =
+      answerHtml(text) +
+      (streaming ? '<span class="stream-caret"></span>' : disclaimerHtml(mode));
+    scrollToReply();
   }
 
-  function appendExtras() {
-    const result = resultBox();
-    if (!result) return;
-    result.insertAdjacentHTML("beforeend", extrasHtml());
+  function resultHtml(text, mode, sources) {
+    return (
+      modeLineHtml(mode, sources) +
+      '<div class="answer">' +
+      answerHtml(text) +
+      disclaimerHtml(mode) +
+      "</div>" +
+      sourcesHtml(mode === "off" ? [] : sources) +
+      (mode === "off" ? "" : extrasHtml())
+    );
   }
 
   function finalize(question, raw, mode, sources) {
+    const result = resultBox();
+    if (!result) return;
     if (!raw || !raw.trim()) raw = "小谷这次没能生成回答，换个问法再试一次。";
-    renderSkeleton(mode, sources);
-    setAnswerText(raw, false);
-    appendExtras();
-    saveTurn(question, raw, mode);
+    result.innerHTML = resultHtml(raw, mode, sources);
+    saveTurn(question, raw, mode, sources);
+    scrollToReply();
   }
 
   function renderResultJson(question, data) {
-    if (!data || !data.answer) {
-      showError("提问失败，请再试一次。");
-      return;
-    }
-    const mode = data.mode || "wiki";
-    const sources = data.sources || [];
-    const result = resultBox();
-    if (!result) return;
-    result.innerHTML =
-      modeLineHtml(mode, sources) +
-      '<div class="answer">' +
-      answerHtml(data.answer) +
-      "</div>" +
-      sourcesHtml(mode === "off" ? [] : sources) +
-      extrasHtml();
-    saveTurn(question, data.answer, mode);
+    if (!data || !data.answer) showError("提问失败，请再试一次。");
+    else finalize(question, data.answer, data.mode || "wiki", data.sources || []);
   }
 
   /* ---------- 流式提问 ---------- */
@@ -271,7 +324,7 @@
     const response = await fetch("/api/ask/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question: question, history: loadHistory() }),
+      body: JSON.stringify({ question: question }),
       credentials: "same-origin",
       signal: signal,
     });
@@ -379,16 +432,18 @@
   /* ---------- 反馈 ---------- */
 
   function sendFeedback(helpful, btn) {
-    if (!lastTurn) return;
+    const result = btn.closest(".result");
+    const turn = result && result.askTurn;
+    if (!turn) return;
     const row = btn.closest(".ask-feedback");
     if (row) row.innerHTML = '<span class="muted">感谢反馈！</span>';
     fetch("/api/ask/feedback", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        question: lastTurn.question,
-        answer: (lastTurn.answer || "").slice(0, 6000),
-        mode: lastTurn.mode || "",
+        question: turn.q,
+        answer: turn.a.slice(0, 6000),
+        mode: turn.mode,
         helpful: helpful,
       }),
       credentials: "same-origin",
@@ -407,6 +462,17 @@
       }
       return;
     }
+    if (event.target.closest("#ask-new")) {
+      if (busy) return;
+      try {
+        sessionStorage.removeItem(CHAT_KEY);
+      } catch (_) {}
+      reply = null;
+      logBox().textContent = "";
+      showChat(false);
+      questionBox().focus();
+      return;
+    }
     const fb = event.target.closest(".ask-fb-btn");
     if (fb && !fb.disabled) {
       sendFeedback(fb.getAttribute("data-helpful") === "1", fb);
@@ -419,10 +485,8 @@
       const box = questionBox();
       const form = document.getElementById("ask-form");
       if (!box || !form) return;
+      if (busy) return;
       box.value = q;
-      try {
-        sessionStorage.setItem(DRAFT_KEY, q);
-      } catch (_) {}
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     }
   });
@@ -435,6 +499,25 @@
     }
   });
 
+  // 电脑上按 Enter 发送，Shift+Enter 换行。输入法选字时的 Enter 不算；手机键盘的回车照常换行。
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Enter" || !event.target || event.target.id !== "question") return;
+    if (event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    if (window.matchMedia("(hover: none) and (pointer: coarse)").matches) return;
+    event.preventDefault();
+    if (!busy && event.target.value.trim()) event.target.form.requestSubmit();
+  });
+
+  ["wheel", "touchmove"].forEach(function (kind) {
+    document.addEventListener(
+      kind,
+      function (event) {
+        if (event.target.closest && event.target.closest("#ask-log")) follow = false;
+      },
+      { passive: true }
+    );
+  });
+
   document.addEventListener(
     "submit",
     async function (event) {
@@ -444,17 +527,17 @@
       event.stopPropagation();
 
       const box = questionBox();
-      const result = resultBox();
-      if (!box || !result) return;
+      if (!box || !logBox()) return;
 
       const question = box.value.trim();
       if (!question) return;
       if (busy) return;
 
-      try {
-        sessionStorage.setItem(DRAFT_KEY, question);
-      } catch (_) {}
-      box.value = question;
+      box.value = "";
+      clearDraft();
+      follow = true;
+      reply = addTurn(question);
+      const mine = reply;
 
       if (active) {
         try {
@@ -470,8 +553,8 @@
           } catch (_) {}
         }, 180000);
 
-      setBusy(form, true);
-      result.classList.remove("hidden");
+      busy = true;
+      showBusy();
       renderLoading("小谷正在 Wiki 里检索相关资料…");
 
       try {
@@ -485,9 +568,17 @@
       } finally {
         if (timer) clearTimeout(timer);
         active = null;
-        setBusy(form, false);
-        if (box && !box.value.trim()) box.value = question;
-        restoreDraft();
+        busy = false;
+        showBusy();
+        fetchStatus(); // 额度可能刚用完，也可能刚补上
+        const now = questionBox();
+        // 没答成就把问题放回输入框，不用重打。
+        if (mine.failed && now && !now.value.trim()) now.value = question;
+        // 中途去过别的页面，回来的是新的一页，补上这次的回答。
+        if (!mine.isConnected && logBox()) {
+          logBox().textContent = "";
+          restoreChat();
+        }
       }
     },
     true
@@ -496,6 +587,7 @@
   /* ---------- 初始化与软导航 ---------- */
 
   restoreDraft();
+  restoreChat();
   primeStatusBox();
   fetchStatus();
 
@@ -503,20 +595,9 @@
   if (main && typeof MutationObserver !== "undefined") {
     const observer = new MutationObserver(function () {
       restoreDraft();
+      if (!busy) restoreChat();
       fetchStatus();
-      const form = document.getElementById("ask-form");
-      const btn = submitBtn(form);
-      if (btn && btn.disabled && !busy) {
-        btn.disabled = false;
-        btn.textContent = "开始整理回答";
-      }
-      const cancel = cancelBtn();
-      if (cancel) {
-        cancel.disabled = !busy;
-        cancel.classList.toggle("ghost", !busy);
-      }
-      const box = questionBox();
-      if (box) box.readOnly = busy;
+      showBusy();
     });
     observer.observe(main, { childList: true });
   }

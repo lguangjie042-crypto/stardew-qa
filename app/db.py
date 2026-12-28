@@ -77,6 +77,31 @@ def init_db() -> None:
             attributes TEXT
         );
 
+        CREATE TABLE IF NOT EXISTS wiki_facts (
+            pageid INTEGER NOT NULL REFERENCES wiki_pages(pageid) ON DELETE CASCADE,
+            field TEXT NOT NULL,
+            value TEXT NOT NULL,
+            PRIMARY KEY (pageid, field)
+        );
+
+        CREATE TABLE IF NOT EXISTS wiki_fact_items (
+            pageid INTEGER NOT NULL REFERENCES wiki_pages(pageid) ON DELETE CASCADE,
+            field TEXT NOT NULL,
+            item TEXT NOT NULL,
+            sort INTEGER NOT NULL,
+            PRIMARY KEY (pageid, field, sort)
+        );
+
+        CREATE TABLE IF NOT EXISTS wiki_sections (
+            pageid INTEGER NOT NULL REFERENCES wiki_pages(pageid) ON DELETE CASCADE,
+            sort INTEGER NOT NULL,
+            heading TEXT NOT NULL,
+            level INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            use_for_qa INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY (pageid, sort)
+        );
+
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             username TEXT NOT NULL UNIQUE,
@@ -131,6 +156,18 @@ def init_db() -> None:
             post_id INTEGER REFERENCES posts(id),
             created_at TEXT NOT NULL
         );
+        CREATE INDEX IF NOT EXISTS messages_sender ON messages(sender_id, id);
+        CREATE INDEX IF NOT EXISTS messages_recipient ON messages(recipient_id, id);
+
+        CREATE TABLE IF NOT EXISTS notice_reads (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            read_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS like_reads (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            read_at TEXT NOT NULL
+        );
 
         CREATE TABLE IF NOT EXISTS ask_feedback (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -139,6 +176,66 @@ def init_db() -> None:
             mode TEXT NOT NULL DEFAULT '',
             helpful INTEGER NOT NULL,
             created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS ask_cache (
+            key TEXT PRIMARY KEY,
+            question TEXT NOT NULL,
+            answer TEXT NOT NULL,
+            at REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ask_cache_question ON ask_cache(question);
+
+        CREATE TABLE IF NOT EXISTS rate_hits (
+            scope TEXT NOT NULL,
+            who TEXT NOT NULL,
+            at REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS rate_hits_who ON rate_hits(scope, who, at);
+        CREATE INDEX IF NOT EXISTS rate_hits_at ON rate_hits(at);
+
+        CREATE TABLE IF NOT EXISTS email_codes (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            purpose TEXT NOT NULL,
+            email TEXT NOT NULL,
+            code_hash TEXT NOT NULL,
+            expires REAL NOT NULL,
+            tries INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (user_id, purpose)
+        );
+
+        CREATE TABLE IF NOT EXISTS blocks (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, blocked_id)
+        );
+
+        -- body 是举报那一刻的内容，对方事后删掉也还能处理。
+        CREATE TABLE IF NOT EXISTS admin_notices (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            line TEXT NOT NULL,
+            title TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS admin_notices_user ON admin_notices(user_id);
+
+        CREATE TABLE IF NOT EXISTS reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            reporter_id INTEGER NOT NULL REFERENCES users(id),
+            kind TEXT NOT NULL,
+            target_id INTEGER NOT NULL,
+            target_user_id INTEGER REFERENCES users(id),
+            post_id INTEGER,
+            body TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            result TEXT NOT NULL DEFAULT '',
+            handled_by INTEGER REFERENCES users(id),
+            handled_at TEXT,
+            UNIQUE (reporter_id, kind, target_id)
         );
         """
     )
@@ -149,6 +246,8 @@ def init_db() -> None:
         conn.execute("ALTER TABLE wiki_pages ADD COLUMN category TEXT")
     if "html" not in wiki_cols:
         conn.execute("ALTER TABLE wiki_pages ADD COLUMN html TEXT")
+    # 每次提问都要看一遍全部页面名。有了这个索引就不用翻正文，快很多。
+    conn.execute("CREATE INDEX IF NOT EXISTS wiki_names ON wiki_pages(title, display_title, url)")
     user_cols = [row[1] for row in conn.execute("PRAGMA table_info(users)")]
     if "avatar" not in user_cols:
         conn.execute("ALTER TABLE users ADD COLUMN avatar TEXT DEFAULT 'farmer'")
@@ -161,14 +260,35 @@ def init_db() -> None:
         conn.execute("ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0")
     conn.execute("UPDATE users SET role='user' WHERE role IS NULL OR role=''")
     conn.execute("UPDATE users SET disabled=0 WHERE disabled IS NULL")
-    conn.execute("UPDATE users SET role='admin' WHERE id=2 AND username='Sheldon'")
+    if "recovery_ok" not in user_cols:
+        # 1 表示安全口令是按现在的长度要求设的；老账号为 0，页面上会提醒更换。
+        conn.execute("ALTER TABLE users ADD COLUMN recovery_ok INTEGER NOT NULL DEFAULT 0")
+    if "muted_until" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN muted_until TEXT NOT NULL DEFAULT ''")
+    if "email" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN email TEXT")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email)")
+    if "login_version" not in user_cols:
+        # 改密码时加 1，其他设备上的登录就失效。
+        conn.execute("ALTER TABLE users ADD COLUMN login_version INTEGER NOT NULL DEFAULT 0")
     post_cols = [row[1] for row in conn.execute("PRAGMA table_info(posts)")]
     if "user_id" not in post_cols:
         conn.execute("ALTER TABLE posts ADD COLUMN user_id INTEGER")
+    if "pending" not in post_cols:
+        # 1 表示等管理员审核，只有作者和管理员看得到。
+        conn.execute("ALTER TABLE posts ADD COLUMN pending INTEGER NOT NULL DEFAULT 0")
     comment_cols = [row[1] for row in conn.execute("PRAGMA table_info(comments)")]
     if "user_id" not in comment_cols:
         conn.execute("ALTER TABLE comments ADD COLUMN user_id INTEGER")
     if "parent_id" not in comment_cols:
         conn.execute("ALTER TABLE comments ADD COLUMN parent_id INTEGER")
+    if "pending" not in comment_cols:
+        conn.execute("ALTER TABLE comments ADD COLUMN pending INTEGER NOT NULL DEFAULT 0")
+    message_cols = [row[1] for row in conn.execute("PRAGMA table_info(messages)")]
+    if "seen" not in message_cols:
+        conn.execute("ALTER TABLE messages ADD COLUMN seen INTEGER NOT NULL DEFAULT 1")
     conn.commit()
     conn.close()
+    from .wiki_structure import ensure_wiki_structure
+
+    ensure_wiki_structure()

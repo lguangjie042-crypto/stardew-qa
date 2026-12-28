@@ -1,10 +1,13 @@
 {% extends "base.html" %}
-{% from "bits.html" import actions with context %}
+{% from "bits.html" import actions, own_post, own_comment with context %}
 {% block title %}{{ post.title }} · 论坛{% endblock %}
 {% block content %}
+{% macro report_link(kind, id, owner) %}
+{% if user and owner != user.id %}<a class="text-btn" href="/report?kind={{ kind }}&id={{ id }}&back={{ next_url|urlencode }}">举报</a>{% endif %}
+{% endmacro %}
 {% macro thread_node(c, depth) %}
 <div class="cnode" style="--d: {{ depth }}">
-  <div class="cmt-main">
+  <div class="cmt-main" {% if user and c.user_id == user.id %}{{ own_comment(post.id, c.id) }}{% endif %}>
     {% if c.user_id %}
     <a class="avatar-link" href="/u/{{ '%04d'|format(c.user_id) }}" title="打开主页">{{ avatar_emoji(c.avatar) }}</a>
     {% else %}
@@ -15,7 +18,10 @@
       {% if c.user_id %}<a class="handle" href="/u/{{ '%04d'|format(c.user_id) }}">{{ user_handle(c.user_id) }}</a>{% endif %}
       <span class="muted">{{ c.created_at | forum_when }}</span>
       <p>{% if depth > 0 and c.reply_to %}<span class="at">@{{ c.reply_to }}：</span>{% endif %}{{ mentionize(c.body) }}</p>
+      {% if c.pending %}<span class="pending-tag">审核中，暂时只有你和管理员看得到</span>{% else %}
       <button type="button" class="text-btn pick-reply" data-parent="{{ c.id }}" data-name="{{ c.nickname }}">回复</button>
+      {{ report_link("comment", c.id, c.user_id) }}
+      {% endif %}
       {% if is_admin %}
       <form class="inline" method="post" action="/forum/{{ post.id }}/comments/{{ c.id }}/delete" onsubmit="return confirm('删除这条评论？它下面的回复会一起消失。');">
         <button class="text-btn danger" type="submit">删除</button>
@@ -29,9 +35,10 @@
 </div>
 {% endmacro %}
 <article class="card article post-line">
-  <div class="post-main">
-    <p class="crumb"><a href="/forum">论坛</a> / {{ post.title }}</p>
+  <div class="post-main" {% if user and post.user_id == user.id %}{{ own_post(post.id, "/forum") }}{% endif %}>
+    <p class="crumb post-crumb"><span><a href="/forum">论坛</a> / {{ post.title }}</span>{% if back %}<a class="btn post-return" href="{{ back }}">返回</a>{% endif %}</p>
     <h1>{{ post.title }}</h1>
+    {% if post.pending %}<p class="pending-tag">这篇帖子正在等管理员审核，暂时只有你和管理员看得到。</p>{% endif %}
     <p class="muted">
       {% if post.user_id %}
       <a class="avatar-link" href="/u/{{ '%04d'|format(post.user_id) }}" title="打开主页">{{ avatar_emoji(post.avatar) }}</a>
@@ -41,6 +48,7 @@
       {{ post.username }}
       {% if post.user_id %}<a class="handle" href="/u/{{ '%04d'|format(post.user_id) }}">{{ user_handle(post.user_id) }}</a>{% endif %}
       · {{ post.created_at | forum_when }}
+      {% if not post.pending %}{{ report_link("post", post.id, post.user_id) }}{% endif %}
     </p>
     {% if is_admin %}
     <form method="post" action="/forum/{{ post.id }}/delete" onsubmit="return confirm('删除这篇帖子？评论、点赞和收藏会一起消失。');">
@@ -55,7 +63,7 @@
   <h2>回复</h2>
   {% for c in roots %}
   <div class="cmt">
-    <div class="cmt-main">
+    <div class="cmt-main" {% if user and c.user_id == user.id %}{{ own_comment(post.id, c.id) }}{% endif %}>
       {% if c.user_id %}
       <a class="avatar-link" href="/u/{{ '%04d'|format(c.user_id) }}" title="打开主页">{{ avatar_emoji(c.avatar) }}</a>
       {% else %}
@@ -67,7 +75,10 @@
         <span class="muted">{{ c.created_at | forum_when }}</span>
         <p>{{ mentionize(c.body) }}</p>
         <div class="cmt-foot">
+          {% if c.pending %}<span class="pending-tag">审核中，暂时只有你和管理员看得到</span>{% else %}
           <button type="button" class="text-btn" data-open="thread-{{ c.id }}" data-parent="{{ c.id }}" data-name="{{ c.nickname }}">回复</button>
+          {{ report_link("comment", c.id, c.user_id) }}
+          {% endif %}
           {% if is_admin %}
           <form method="post" action="/forum/{{ post.id }}/comments/{{ c.id }}/delete" onsubmit="return confirm('删除这条评论？它下面的回复会一起消失。');">
             <button class="text-btn danger" type="submit">删除</button>
@@ -84,7 +95,9 @@
       <form method="dialog"><button class="btn" type="submit">关闭</button></form>
     </div>
     {{ thread_node(c, 0) }}
-    {% if user %}
+    {% if muted %}
+    <p class="error">{{ muted }}</p>
+    {% elif user %}
     <form method="post" action="/forum/{{ post.id }}/comments" class="stack reply-form">
       <p class="replying muted">回复 @{{ c.nickname }}</p>
       <input type="hidden" name="parent_id" value="{{ c.id }}">
@@ -99,7 +112,9 @@
   <p class="muted">还没有回复。</p>
   {% endfor %}
 
-  {% if user %}
+  {% if muted %}
+  <p class="error">{{ muted }}</p>
+  {% elif user %}
   <form method="post" action="/forum/{{ post.id }}/comments" class="stack composer">
     <p class="muted">直接写就是一条新评论。楼中楼请写成「回复@昵称：内容」，或点某条评论的回复。</p>
     <label>回复 <textarea name="body" required rows="4" placeholder="说点什么，或者：回复@昵称：内容"></textarea></label>

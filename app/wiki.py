@@ -569,12 +569,14 @@ def fetch_pages(client: httpx.Client, titles: list[str], *, resolve: bool = True
     return pages
 
 
-# 这三页的数据表能拆成物品行。category 用英文，subcategory 沿用维基小节标题。
+# 这些页能拆成可计数的物品行。category 用英文，subcategory 沿用维基小节标题。
 _ENTITY_PAGES = {
     "武器": "Weapon",
     "鱼": "Fish",
     "友谊": "Villager",
+    "农作物": "Crop",
 }
+_CROP_SEASONS = ("春季作物", "夏季作物", "秋季作物", "冬季作物", "特殊作物")
 _ENTITY_SKIP_SECTIONS = {
     "目录", "参考", "历史", "趣闻", "小故障",
     "武器属性", "弹弓弹药", "武器等级和卖出价格",
@@ -718,9 +720,69 @@ def _entity_table(category: str, heading: str, headers: list[str]) -> bool:
     return False
 
 
+def _is_growth_table(inner: str) -> bool:
+    headers, _records = _table_records(inner)
+    if "种子" not in headers:
+        return False
+    return any(any(mark in header for mark in ("收获", "收货", "售价", "阶段")) for header in headers)
+
+
+def _crop_entities(html: str) -> list[dict]:
+    """农作物页没有总数列。每种作物是一节生长表，按季节计数。"""
+    token = re.compile(r"<(/?)(h[1-6]|table)\b([^>]*)>", re.I)
+    season = ""
+    heading = ""
+    depth = 0
+    start = None
+    attrs = ""
+    entities: list[dict] = []
+    seen: set[str] = set()
+    for match in token.finditer(html):
+        closing = match.group(1) == "/"
+        kind = match.group(2).lower()
+        if kind.startswith("h"):
+            if closing or depth:
+                continue
+            close = re.search(r"</h[1-6]>", html[match.end():], re.I)
+            if not close:
+                continue
+            heading = _cell_text(html[match.end(): match.end() + close.start()])
+            if heading in _CROP_SEASONS:
+                season = heading
+            continue
+        if not closing:
+            if depth == 0:
+                start = match.end()
+                attrs = match.group(3)
+            depth += 1
+            continue
+        if not depth:
+            continue
+        depth -= 1
+        if depth != 0 or start is None:
+            continue
+        inner = html[start:match.start()]
+        start = None
+        if not season or heading in _CROP_SEASONS or heading in seen:
+            continue
+        if "wikitable" not in attrs.lower() or not _is_growth_table(inner):
+            continue
+        seen.add(heading)
+        entities.append({
+            "name": heading,
+            "category": "Crop",
+            "subcategory": season,
+            "attributes": json.dumps({"季节": season}, ensure_ascii=False, separators=(",", ":")),
+        })
+    return entities
+
+
 def entities_from_page(page: dict) -> list[dict]:
-    category = _ENTITY_PAGES.get(page.get("title") or "")
+    title = page.get("title") or ""
     html = page.get("html") or ""
+    if title == "农作物":
+        return _crop_entities(html) if html else []
+    category = _ENTITY_PAGES.get(title)
     if not category or not html:
         return []
     entities: list[dict] = []
@@ -792,6 +854,9 @@ def upsert_pages(pages: list[dict]) -> int:
             p,
         )
     _store_page_entities(conn, pages)
+    from .wiki_structure import store_pages_structure
+
+    store_pages_structure(pages, conn=conn)
     conn.commit()
     count = conn.execute("SELECT COUNT(*) FROM wiki_pages").fetchone()[0]
     conn.close()
@@ -845,34 +910,6 @@ def refresh_incomplete_layouts() -> dict:
         "total": total,
         "missing": [title for title in titles if title not in got],
     }
-
-
-def sync_official_wiki() -> dict:
-    titles = load_core_titles()
-    with _client() as client:
-        try:
-            groups = collect_group_map(client)
-        except httpx.HTTPError:
-            groups = {title: hub_group(title) or "其他" for title in all_hub_titles()}
-        set_group_map(groups)
-        titles.extend(groups)
-        pages = fetch_pages(client, titles)
-    total = upsert_pages(pages) if pages else wiki_count()
-    conn = connect()
-    for en_title, zh_title in ZH_TITLES.items():
-        conn.execute(
-            "UPDATE wiki_pages SET display_title=? WHERE title=?",
-            (zh_title, en_title),
-        )
-    conn.execute(
-        "INSERT INTO meta(key, value) VALUES('last_sync', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        (datetime.now(timezone.utc).isoformat(timespec="seconds"),),
-    )
-    conn.commit()
-    conn.close()
-    recategorize_all()
-    clear_title_cache()
-    return {"fetched": len(pages), "total": total, "source": WIKI_SITE}
 
 
 def wiki_count() -> int:
@@ -990,21 +1027,23 @@ def get_pages_named(names: list[str]) -> list[dict]:
 
 def pages_mentioned_in(question: str) -> list[dict]:
     conn = connect()
-    rows = conn.execute(
-        """
-        SELECT pageid, title, COALESCE(NULLIF(display_title, ''), title) AS display_title,
-               category, url, summary, body
-        FROM wiki_pages
-        """
-    ).fetchall()
-    conn.close()
+    rows = conn.execute("SELECT pageid, title, display_title FROM wiki_pages").fetchall()
     # 先把口语别名换成条目名，便于「三文鱼」对上「鲑鱼」。
     expanded = expand_question_aliases(question)
     found = []
     for row in rows:
         name = row["display_title"] or row["title"]
         if title_mentioned(name, question) or title_mentioned(name, expanded):
-            found.append(dict(row))
+            page = conn.execute(
+                """
+                SELECT pageid, title, COALESCE(NULLIF(display_title, ''), title) AS display_title,
+                       category, url, summary, body
+                FROM wiki_pages WHERE pageid=?
+                """,
+                (row["pageid"],),
+            ).fetchone()
+            found.append(dict(page))
+    conn.close()
     found.sort(key=lambda item: len(item["display_title"] or item["title"]), reverse=True)
     return found
 
@@ -1325,8 +1364,18 @@ def _leftover_is_noise(longer: str, shorter: str) -> bool:
         return True
     return False
 
+def _horse_to_stable(text: str) -> str:
+    """Wiki 没有「马」这一页，马写在「马厩」里。马龙、马铃薯这类词里的「马」不算。"""
+    if "马" not in text:
+        return text
+    words = [title for title in _wiki_title_list() if "马" in title and title in text]
+    words += ["马上", "马笛", "马铃薯", "马车", "马桶", "马虎", "罗马", "河马", "海马"]
+    pattern = "|".join(re.escape(word) for word in sorted(words, key=len, reverse=True))
+    return re.sub(f"({pattern})|马", lambda match: match.group(1) or "马厩", text)
+
+
 def expand_question_aliases(question: str) -> str:
-    text = question or ""
+    text = _horse_to_stable(question or "")
     for alias, canon in sorted(ALIASES.items(), key=lambda item: len(item[0]), reverse=True):
         if alias in text and canon not in text:
             text = text.replace(alias, canon)

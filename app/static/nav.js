@@ -85,6 +85,37 @@
     return !!anchor.closest(".catalog-card h3, h3.catalog-wide");
   }
 
+  // 换到另一页时整页淡入淡出；同一页里筛选、搜索，以及聊天之间切换，照旧直接换。
+  let shownPath = location.pathname;
+
+  function swap(doc, y, nextPath) {
+    const from = shownPath;
+    const fade =
+      document.startViewTransition &&
+      from !== nextPath &&
+      !(isChatPath(from) && isChatPath(nextPath)) &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let changed = false;
+    function change() {
+      changed = true;
+      if (!apply(doc, y)) throw new Error("nav");
+      shownPath = nextPath;
+    }
+    if (!fade) {
+      change();
+      return;
+    }
+    const view = document.startViewTransition(change);
+    // 连着点两页时，前一次淡出会被跳过，这不算出错。
+    view.ready.catch(function () {});
+    view.finished.catch(function () {});
+    // 浏览器迟迟不出画面时不等动画，直接换页。
+    setTimeout(function () {
+      if (!changed) view.skipTransition();
+    }, 300);
+    return view.updateCallbackDone;
+  }
+
   function go(url, push, scrollY) {
     const y = typeof scrollY === "number" ? scrollY : 0;
     return fetch(url, { credentials: "same-origin" })
@@ -94,7 +125,9 @@
       })
       .then(function (html) {
         const doc = new DOMParser().parseFromString(html, "text/html");
-        if (!apply(doc, y)) throw new Error("nav");
+        return swap(doc, y, new URL(url, location.href).pathname);
+      })
+      .then(function () {
         if (push) {
           history.pushState(
             { nav: 1, y: y, back: location.pathname + location.search + location.hash },
@@ -236,13 +269,11 @@
   }
 
   function settleChat() {
-    const narrow = window.matchMedia("(max-width: 720px)").matches;
     const log = main.querySelector(".chat-log");
-    if (narrow && log) log.scrollTop = log.scrollHeight;
-    else {
-      const composer = main.querySelector(".chat-pane form");
-      if (composer) composer.scrollIntoView({ block: "end" });
-    }
+    if (log) log.scrollTop = log.scrollHeight;
+    // 输入框已经看得见时页面不动。
+    const composer = main.querySelector(".chat-form");
+    if (composer) composer.scrollIntoView({ block: "nearest" });
     const box = main.querySelector('.chat-pane textarea[name="body"]');
     if (box) box.focus({ preventScroll: true });
   }

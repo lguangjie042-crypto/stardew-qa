@@ -7,6 +7,7 @@
     <h1>发一个帖</h1>
   </div>
   <p class="muted">将以账号「{{ user.username }}」发布。</p>
+  {% if muted %}<p class="error">{{ muted }}</p>{% endif %}
   <form method="post" action="/forum/new" class="stack" id="compose-form">
     <label>标题 <input name="title" required maxlength="80" placeholder="请输入..."></label>
     <label>正文 <textarea name="body" required rows="8" placeholder="请输入..."></textarea></label>

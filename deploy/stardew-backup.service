@@ -1,0 +1,18 @@
+[Unit]
+Description=备份星露谷问答社的数据库
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=stardew
+Group=stardew
+WorkingDirectory=/opt/stardew-qa
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/stardew-qa/.venv/bin/python scripts/backup_db.py
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/stardew-qa/data /opt/stardew-qa/backups

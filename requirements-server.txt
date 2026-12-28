@@ -1,0 +1,13 @@
+# 服务器用。写答案用云端模型，不需要 Ollama 和向量库那一套。
+fastapi==0.128.0
+uvicorn[standard]==0.40.0
+jinja2==3.1.6
+python-multipart==0.0.20
+httpx==0.28.1
+python-dotenv==1.2.1
+itsdangerous==2.2.0
+langchain-core==1.6.9
+langchain-text-splitters==1.1.3
+jieba==0.42.1
+pillow==13.0.0
+alibabacloud-oss-v2==1.4.2

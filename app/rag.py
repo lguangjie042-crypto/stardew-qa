@@ -691,21 +691,78 @@ def _is_no_data(text: str) -> bool:
     return compact == NO_DATA or (NO_DATA in compact and len(compact) <= len(NO_DATA) + 8)
 
 
-def sticks_to_source(answer: str, source: str) -> bool:
-    """总结必须沿用资料里的词。出现资料外的英文，或大段对不上，就当作没总结成。"""
-    answer = (answer or "").strip()
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+# 这些页面标题也是日常用词，答案里出现不算编造专名。
+_COMMON_TITLES = {
+    "金币", "动物", "怪物", "水果", "蔬菜", "果树", "垃圾", "工具", "武器", "家具", "农场", "孩子",
+    "合作", "目录", "完美", "售卖", "居民", "控制", "符号", "宝箱", "种子",
+    "婚姻", "成就", "友谊", "任务", "节日", "天气", "季节", "技能", "能量", "生命值", "钓鱼", "采矿",
+    "沙漠", "战斗", "耕种", "采集", "烹饪", "打造", "收集品", "物品栏", "玩家角色", "作物", "农作物", "食物",
+}
+_CALC_ASKED = re.compile(r"一共|总共|合计|总和|相加|加上|相差|差多少|差价|[买卖]\d+|\d+[个份颗包棵条]")
+_COUNT_ASKED = re.compile(r"多少[种个位名]|有几[种个位]|几种")
+
+
+def _numbers(text: str) -> set[float]:
+    found = set()
+    for raw in _NUMBER.findall(text or ""):
+        found.add(float(raw.replace(",", "").rstrip(".") or 0))
+    return found
+
+
+def _calculable(question: str, answer: str, notes: str) -> set[float]:
+    """问总和、差价、数量时，允许由资料里的数字算出来的结果。"""
+    allowed: set[float] = set()
+    if _COUNT_ASKED.search(question):
+        for block in notes.split("\n\n"):
+            rows = [line for line in block.splitlines() if line.strip()]
+            allowed.add(float(max(len(rows) - 1, 0)))
+            allowed.update(float(len(row.split("、"))) for row in rows if "、" in row)
+    if _CALC_ASKED.search(question):
+        # 只用答案里写出的原始数字、问句里的数量和要点里的金额，避免任意数字都能凑出来。
+        known = _numbers(notes) | _numbers(question)
+        base = (_numbers(answer) & known) | _numbers(question)
+        base |= _numbers(" ".join(re.findall(r"\d[\d,]*(?=\s*金)", notes)[:12]))
+        for left in base:
+            for right in base:
+                allowed.update((left + right, abs(left - right), left * right))
+    return allowed
+
+
+def _wiki_names() -> list[str]:
+    conn = connect()
+    rows = conn.execute(
+        "SELECT COALESCE(NULLIF(display_title, ''), title) AS name FROM wiki_pages"
+    ).fetchall()
+    conn.close()
+    return [row["name"] for row in rows if len(row["name"]) >= 2 and row["name"] not in _COMMON_TITLES]
+
+
+def unsupported(answer: str, source: str, question: str = "") -> list[str]:
+    """答案里有、资料里没有的数字和专名。"""
     source = source or ""
-    if len(answer) < 8:
-        return False
-    for word in re.findall(r"[A-Za-z]{3,}", answer):
-        if word.lower() not in source.lower():
-            return False
-    chars = "".join(re.findall(r"[\u4e00-\u9fff]", answer))
-    if len(chars) < 12:
-        return True
-    grams = [chars[i : i + 2] for i in range(len(chars) - 1)]
-    hit = sum(1 for gram in grams if gram in source)
-    return hit / len(grams) >= 0.5
+    known = source + "\n" + question
+    # 「1. 」「；2. 」是列表序号，不是答案里的数据。
+    body = re.sub(r"(?m)(^|[：:；;。，,\s])\d{1,2}[.、)）](?!\d)\s*", r"\1", answer or "")
+    allowed = _numbers(known) | _calculable(question, body, source)
+    # 资料写「10×12 块土地」时，答 120 块也算有依据。
+    # 11.67 说成「约 12」不算编造。
+    allowed |= {float(round(value)) for value in allowed if value != int(value)}
+    allowed |= {float(left) * float(right) for left, right in re.findall(r"(\d+)\s*[×xX]\s*(\d+)", source)}
+    if re.search(r"下午|晚上|傍晚", body):
+        allowed |= {value - 12 for value in allowed if 13 <= value <= 24}
+    found = [f"{number:g}" for number in sorted(_numbers(body) - allowed)]
+    # 资料写了「草莓」，答案说「草莓种子」不算编造。
+    return found + [
+        name
+        for name in _wiki_names()
+        if name in body and name not in known and not (name.endswith("种子") and name[:-2] in known)
+    ]
+
+
+def sticks_to_source(answer: str, source: str, question: str = "") -> bool:
+    """只核对答案里的数字和专名是否出自资料，长短和措辞不作要求。"""
+    return bool(re.search(r"\w", answer or "")) and not unsupported(answer, source, question)
 
 
 def chat_supports_thinking() -> bool:
@@ -753,9 +810,17 @@ _COUNT_TARGETS = (
     ("棍棒", "Weapon", "棍棒", "棍棒"),
     ("弹弓", "Weapon", "弹弓", "弹弓"),
     ("剑", "Weapon", "剑", "剑"),
+    ("春季作物", "Crop", "春季作物", "春季作物"),
+    ("夏季作物", "Crop", "夏季作物", "夏季作物"),
+    ("秋季作物", "Crop", "秋季作物", "秋季作物"),
+    ("冬季作物", "Crop", "冬季作物", "冬季作物"),
+    ("特殊作物", "Crop", "特殊作物", "特殊作物"),
+    ("农作物", "Crop", None, "农作物"),
+    ("作物", "Crop", None, "农作物"),
     ("武器", "Weapon", None, "武器"),
     ("weapon", "Weapon", None, "武器"),
     ("村民", "Villager", None, "村民"),
+    ("居民", "Villager", None, "居民"),
     ("villager", "Villager", None, "村民"),
     ("鱼", "Fish", None, "鱼"),
     ("fish", "Fish", None, "鱼"),
@@ -795,20 +860,50 @@ def _count_note(fact: dict) -> str:
     )
 
 
-def _fts_match(question: str) -> str:
+_FTS_STOPS = frozenset({
+    "有", "多少", "几", "种", "把", "个", "条", "只", "吗", "呢", "的", "了",
+    "是", "什么", "哪些", "怎么", "如何", "请问", "可以", "一下", "这个", "那个",
+    "还有", "是否", "吧", "在", "和", "与", "或", "哪", "哪里", "哪儿", "那里",
+    "那儿", "呀", "啊", "嘛", "着", "过", "就", "也", "都", "不", "没", "很",
+    "太", "最", "被", "给", "对", "从", "到", "会", "能", "要", "想", "问",
+    "一共", "共", "how", "many", "there", "are", "the", "of", "a", "an", "is",
+})
+
+
+def _fts_keywords(question: str) -> list[str]:
+    """优先用 Wiki 条目标题拆词；拆不出时再用 jieba，避免「太阳鱼」变成「太阳」+「鱼」。"""
     from .wiki import content_terms
 
-    terms: list[str] = []
+    words: list[str] = []
     for term in content_terms(question):
-        term = re.sub(r"[^\w\u4e00-\u9fff]", "", term)
-        if len(term) < 2 or term in terms:
+        term = re.sub(r"[^\w\u4e00-\u9fff]", "", term).strip()
+        if not term or term.lower() in _FTS_STOPS or term in words:
             continue
-        terms.append(term)
-        if len(terms) >= 4:
+        words.append(term)
+        if len(words) >= 4:
+            return words
+    if words:
+        return words
+
+    import logging
+
+    import jieba
+
+    jieba.setLogLevel(logging.ERROR)
+    for word in jieba.lcut(question or ""):
+        word = re.sub(r"[^\w\u4e00-\u9fff]", "", word).strip()
+        if not word or word.lower() in _FTS_STOPS or word in words:
+            continue
+        words.append(word)
+        if len(words) >= 4:
             break
-    if not terms:
-        return ""
-    return " OR ".join(f'"{term}"' for term in terms)
+    return words
+
+
+def _fts_match(question: str) -> str:
+    """「有多少武器？」变成 title:武器 OR body:武器，避免整句去对 FTS。"""
+    parts = [f"title:{word} OR body:{word}" for word in _fts_keywords(question)]
+    return " OR ".join(parts)
 
 
 def _fts_context(question: str) -> tuple[str, list[dict]]:
@@ -854,12 +949,13 @@ def _fts_context(question: str) -> tuple[str, list[dict]]:
 
 
 def _prepare_ollama(question: str) -> tuple[str, str, list[dict]] | None:
-    """数量题把 SQL 计数写进系统提示；其他问题只附 FTS 短摘录。"""
+    """数量题把 SQL 计数写进系统提示，并附上 FTS 命中的短摘录。"""
+    context, sources = _fts_context(question)
     fact = entity_count(question)
     if fact:
-        context = f"{fact['label']}共有 {fact['total']} 个。"
-        return SYSTEM_PROMPT + "\n" + _count_note(fact), context, []
-    context, sources = _fts_context(question)
+        count_line = f"{fact['label']}共有 {fact['total']} 个。"
+        merged = count_line if not context else count_line + "\n\n" + context
+        return SYSTEM_PROMPT + "\n" + _count_note(fact), merged, sources
     if not context.strip():
         return None
     return SYSTEM_PROMPT, context, sources
@@ -925,13 +1021,14 @@ def answer_entity_count(question: str, history: list | None = None) -> dict | No
     fact = entity_count(question)
     if not fact:
         return None
-    context = f"{fact['label']}共有 {fact['total']} 个。"
+    plain = f"{fact['label']}共有 {fact['total']} 个。"
+    sources: list[dict] = []
     names = ollama_model_names()
     if names and _model_ready(names, chat_model_name()):
         try:
             prepared = _prepare_ollama(question)
             if prepared:
-                system, context, _sources_unused = prepared
+                system, context, sources = prepared
                 answer = _complete(
                     _chat(),
                     _ANSWER_USER,
@@ -940,10 +1037,12 @@ def answer_entity_count(question: str, history: list | None = None) -> dict | No
                     system=system,
                 )
                 if answer and not _is_no_data(answer) and sticks_to_source(answer, context):
-                    return {"answer": answer, "sources": [], "mode": "langchain"}
+                    return {"answer": answer, "sources": sources, "mode": "langchain"}
         except Exception:
             pass
-    return {"answer": context, "sources": [], "mode": "sql"}
+    if not sources:
+        _context, sources = _fts_context(question)
+    return {"answer": plain, "sources": sources, "mode": "sql"}
 
 
 def answer_with_langchain(question: str, history: list | None = None) -> dict | None:

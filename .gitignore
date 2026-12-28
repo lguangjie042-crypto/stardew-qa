@@ -4,10 +4,15 @@ __pycache__/
 *.pyc
 .env
 data/app.db
-data/app.db-journal
+data/app.db-*
+data/app.db.bak-*
+data/app.db.before-restore-*
+data/backup_status.json
+backups/
 data/chroma/
 data/chroma.stamp
 data/parent_store/
 .idea/
 .vscode/
 tools/
+_wiki_*.txt

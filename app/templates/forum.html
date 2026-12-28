@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "bits.html" import actions with context %}
+{% from "bits.html" import actions, own_post with context %}
 {% block title %}论坛 · 星露谷问答社{% endblock %}
 {% block content %}
 <section class="row">
@@ -25,8 +25,9 @@
 <ul class="cards">
   {% for p in posts %}
   <li class="card item post-line">
-    <div class="post-main">
+    <div class="post-main" {% if user and p.user_id == user.id %}{{ own_post(p.id, "/forum") }}{% endif %}>
       <a href="/forum/{{ p.id }}"><h2>{{ p.title }}</h2></a>
+      {% if p.pending %}<p class="pending-tag">审核中，暂时只有你和管理员看得到</p>{% endif %}
       {% if p.body %}<p class="excerpt">{{ p.body | excerpt }}</p>{% endif %}
       <p class="muted">
         {% if p.user_id %}

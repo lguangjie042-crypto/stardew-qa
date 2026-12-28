@@ -1,11 +1,36 @@
 {% extends "base.html" %}
 {% block title %}忘记密码 · 星露谷问答社{% endblock %}
 {% block content %}
-<section class="card">
+<section class="card auth">
   <h1>重置密码</h1>
-  <p class="muted">用注册时填写的安全口令设置新密码。没有设过口令的账号，请先登录后在「我的」里补上。</p>
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
   {% if notice %}<p class="notice">{{ notice }}</p>{% endif %}
+  {% if finished %}
+  <p><a class="btn gold" href="/me">去登录</a></p>
+  {% else %}
+  {% if mail_on() %}
+  <h2>用邮箱找回</h2>
+  {% if account %}
+  <p class="muted">如果这个账号绑定了邮箱，验证码已经发过去了，10 分钟内有效。没收到的话先看看垃圾邮件。</p>
+  <form method="post" action="/me/forgot/email/confirm" class="stack">
+    <input type="hidden" name="account" value="{{ account }}">
+    <label>验证码 <input name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位数字"></label>
+    <label>新密码 <input type="password" name="new_password" required minlength="6"></label>
+    <button class="btn gold" type="submit">重置密码</button>
+  </form>
+  <form method="post" action="/me/forgot/email">
+    <input type="hidden" name="account" value="{{ account }}">
+    <button class="text-btn" type="submit">重新发送验证码</button>
+  </form>
+  {% else %}
+  <form method="post" action="/me/forgot/email" class="stack">
+    <label>用户名或已绑定的邮箱 <input name="account" required maxlength="254"></label>
+    <button class="btn gold" type="submit">发送验证码</button>
+  </form>
+  {% endif %}
+  <h2>用安全口令找回</h2>
+  {% endif %}
+  <p class="muted">用注册时填写的安全口令设置新密码。连续输错会暂时锁定。没有设过口令的账号，请先登录后在「我的」里补上。</p>
   <form method="post" action="/me/forgot" class="stack">
     <label>用户名 <input name="username" required maxlength="16"></label>
     <label>安全口令 <input name="recovery" required minlength="4"></label>
@@ -13,5 +38,6 @@
     <button class="btn gold" type="submit">重置密码</button>
   </form>
   <p><a href="/me">返回登录</a></p>
+  {% endif %}
 </section>
 {% endblock %}

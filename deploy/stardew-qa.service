@@ -1,0 +1,23 @@
+[Unit]
+Description=星露谷问答社
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=stardew
+Group=stardew
+WorkingDirectory=/opt/stardew-qa
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/stardew-qa/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log
+Restart=always
+RestartSec=3
+
+# 网站进程只能写 data 文件夹。
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/stardew-qa/data
+
+[Install]
+WantedBy=multi-user.target
