@@ -53,6 +53,21 @@ class ModerationTest(SiteCase):
         self.assertEqual(self.say(self.a, 3, "第三条").status_code, 303)
         self.assertEqual(self.bodies(), ["第一条", "回你", "第三条"])
 
+    def test_chat_page_can_tell_when_a_message_arrives(self) -> None:
+        def latest(client) -> int:
+            return client.get("/api/chat/latest").json()["latest"]
+
+        self.assertEqual(self.client().get("/api/chat/latest").status_code, 401)
+        self.assertEqual(latest(self.a), 0)
+        self.say(self.b, 2, "在吗")
+        self.assertEqual(latest(self.a), 1)
+        self.assertIn('data-latest="1"', self.a.get("/chat").text)
+        self.assertIn('data-latest="1"', self.a.get("/chat/3").text)
+        # 别人之间的私信和我无关，编号不变，也就看不出他们在聊。
+        self.say(self.c, 3, "你好")
+        self.assertEqual(latest(self.a), 1)
+        self.assertEqual(latest(self.b), 2)
+
     def test_parallel_first_messages_send_only_one(self) -> None:
         user = dict(self.rows("SELECT * FROM users WHERE id=2")[0])
 

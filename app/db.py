@@ -156,6 +156,8 @@ def init_db() -> None:
             post_id INTEGER REFERENCES posts(id),
             created_at TEXT NOT NULL
         );
+        CREATE INDEX IF NOT EXISTS messages_sender ON messages(sender_id, id);
+        CREATE INDEX IF NOT EXISTS messages_recipient ON messages(recipient_id, id);
 
         CREATE TABLE IF NOT EXISTS notice_reads (
             user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

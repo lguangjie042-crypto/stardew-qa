@@ -4,8 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}星露谷问答社{% endblock %}</title>
-  <link rel="stylesheet" href="/static/style.css?v=116">
-  <link rel="stylesheet" href="/static/layout.css?v=4">
+  <link rel="stylesheet" href="/static/style.css?v=118">
+  <link rel="stylesheet" href="/static/layout.css?v=6">
+  <link rel="stylesheet" href="/static/effects.css?v=2">
   {% block extra_head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
@@ -44,9 +45,10 @@
     }
   </script>
   {% endif %}
-  <script src="/static/nav.js?v=16"></script>
+  <script src="/static/nav.js?v=18"></script>
   <script src="/static/own.js?v=6"></script>
   <script src="/static/ask.js?v=15"></script>
+  <script src="/static/chat.js?v=1"></script>
   <footer class="foot">
     条目来自 <a href="https://zh.stardewvalleywiki.com/" target="_blank" rel="noreferrer">星露谷物语官方中文 Wiki</a>
     ，按 <a href="https://creativecommons.org/licenses/by-nc-sa/3.0/deed.zh-hans" target="_blank" rel="noreferrer">CC BY-NC-SA 3.0</a> 使用。《星露谷物语》的游戏画面、图标和标志，版权属于 <a href="https://www.stardewvalley.net/" target="_blank" rel="noreferrer">ConcernedApe</a>。本站是学习用社区，不是官方网站。当前已同步 {{ wiki_count }} 条。

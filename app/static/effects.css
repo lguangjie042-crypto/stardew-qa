@@ -1,0 +1,70 @@
+/* 全站的小动效。放在 layout.css 后面；去掉 base.html 里引用它的那一行，动效就全部关掉。
+   悬停效果只给有鼠标的设备，手机点完不会卡在悬停的样子。 */
+
+/* 按钮：平时立着，悬停抬起一点，按下去贴到底 */
+.btn { position: relative; transition: transform 0.14s ease-out, box-shadow 0.14s ease-out, filter 0.14s ease-out; }
+.btn:hover { transform: none; }
+.btn:not(:disabled):not(.ghost):active {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 #4a2c16;
+  transition-duration: 0.04s;
+}
+.top > nav a { transition: transform 0.14s ease-out, filter 0.14s ease-out; }
+.chip { transition: background-color 0.14s ease-out, transform 0.14s ease-out; }
+.chip:active, .ask-chip:active, .ask-round:active { transform: translateY(1px); }
+
+@media (hover: hover) and (pointer: fine) {
+  .btn:not(:disabled):not(:active):hover { transform: translateY(-2px); }
+  .btn:not(:disabled):not(.ghost):not(:active):hover { box-shadow: 0 5px 0 #4a2c16; }
+  /* 抬起后在下面补一条看不见的边，鼠标停在边缘时不会来回抖 */
+  .btn:hover::before,
+  .top > nav a:hover::before { content: ""; position: absolute; inset: 0 0 -6px; }
+  .top > nav a:not(.on):hover { transform: translateY(-2px); }
+  .chip:not(.on):hover { background: #ffe9b0; }
+
+  /* 论坛帖子：纸条轻轻抬起，边框变金 */
+  .cards > .post-line { transition: transform 0.18s ease-out; }
+  .cards > .post-line::after { transition: border-color 0.18s ease-out, box-shadow 0.18s ease-out; }
+  .cards > .post-line:hover { transform: translateY(-3px); }
+  .cards > .post-line:hover::after { border-color: var(--gold); box-shadow: 5px 8px 0 rgba(0, 0, 0, 0.25); }
+  .cards > .post-line:hover .post-acts::after {
+    content: "";
+    position: absolute;
+    left: -20px;
+    right: -20px;
+    bottom: -18px;
+    height: 4px;
+  }
+
+  /* 维基条目：图标跳一下，搜索结果那一行亮起来 */
+  a.wiki-link img { transition: transform 0.16s ease-out; }
+  a.wiki-link:hover img { transform: translateY(-3px) scale(1.08); }
+  .list li { transition: background-color 0.14s ease-out; }
+  .list li:hover { background-color: rgba(226, 161, 34, 0.14); }
+}
+
+/* 聊天里新到的消息 */
+.say.is-new { animation: say-in 0.22s ease-out; }
+@keyframes say-in { from { opacity: 0; transform: translateY(8px); } }
+
+/* 首页滚动浮现，只出现一次 */
+.reveal { opacity: 0; translate: 0 26px; }
+.reveal.is-in { opacity: 1; translate: 0 0; transition: opacity 0.6s ease-out, translate 0.6s cubic-bezier(0.2, 0.7, 0.3, 1); }
+.landing-cta-inner > .reveal.is-in:nth-child(2) { transition-delay: 0.09s; }
+.landing-cta-inner > .btn.reveal.is-in { transition: opacity 0.6s ease-out 0.18s, translate 0.6s cubic-bezier(0.2, 0.7, 0.3, 1) 0.18s, transform 0.14s ease-out, box-shadow 0.14s ease-out, filter 0.14s ease-out; }
+
+/* 切换页面时淡入淡出，由 nav.js 触发 */
+::view-transition-old(root),
+::view-transition-new(root) { animation-duration: 0.16s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .btn, .chip, .top > nav a,
+  .cards > .post-line, .cards > .post-line::after,
+  a.wiki-link img, .list li { transition: none; }
+  .btn:not(:disabled):not(:active):hover,
+  .top > nav a:not(.on):hover,
+  .cards > .post-line:hover,
+  a.wiki-link:hover img { transform: none; }
+  .reveal { opacity: 1; translate: none; }
+  .say.is-new { animation: none; }
+}

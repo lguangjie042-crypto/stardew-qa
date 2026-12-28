@@ -2,17 +2,17 @@
 {% block title %}聊天 · 星露谷问答社{% endblock %}
 {% block body_class %}{% if peer %}chat-thread{% endif %}{% endblock %}
 {% block content %}
-<section class="card chat-layout">
+<section class="card chat-layout" data-latest="{{ latest }}"{% if peer %} data-peer="{{ peer.id }}"{% endif %}>
   <aside class="chat-list">
     <div class="chat-list-head">
       <h1>聊天</h1>
       <div class="chat-tools">
         <a class="msg-entry{% if likes_unread %} unread{% endif %}" href="/likes?next={{ path }}">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-9a4 4 0 0 1 7-2 4 4 0 0 1 7 2c0 4.6-7 9-7 9z"></path></svg>
+          <svg viewBox="2.67 5.8 18.67 16" aria-hidden="true"><path d="M12 20s-7-4.4-7-9a4 4 0 0 1 7-2 4 4 0 0 1 7 2c0 4.6-7 9-7 9z"></path></svg>
           <span>点赞</span>
         </a>
         <a class="msg-entry{% if unread %} unread{% endif %}" href="/notices?next={{ path }}">
-          <svg viewBox="0 0 24 20" aria-hidden="true"><path d="M2 2h20v12H8l-4 4v-4H2Z"></path></svg>
+          <svg viewBox="-0.73 -0.91 25.45 21.82" aria-hidden="true"><path d="M2 2h20v12H8l-4 4v-4H2Z"></path></svg>
           <span>消息</span>
         </a>
       </div>
@@ -41,34 +41,35 @@
         <button class="text-btn" type="submit">{% if blocked %}解除拉黑{% else %}拉黑{% endif %}</button>
       </form>
     </div>
-    <div class="chat-log">
+    <div class="chat-log" role="log" aria-label="聊天记录">
       {% for m in messages %}
-      <div class="bubble {% if m.sender_id == user.id %}mine{% endif %}">
-        <p>{{ m.body }}</p>
-        {% if m.post_id %}
-        <a href="/forum/{{ m.post_id }}?back={{ ('/chat/' ~ peer.id)|urlencode }}">{{ m.post_title or '查看帖子' }}</a>
-        {% endif %}
-        <span class="muted">{{ m.created_at | forum_when }}{% if m.sender_id != user.id %} · <a class="text-btn" href="/report?kind=message&id={{ m.id }}&back={{ ('/chat/' ~ peer.id)|urlencode }}">举报</a>{% endif %}</span>
+      {% if m.when %}<p class="chat-time">{{ m.when }}</p>{% endif %}
+      <div class="say{% if m.sender_id == user.id %} mine{% endif %}" data-id="{{ m.id }}">
+        <div class="bubble{% if m.sender_id == user.id %} mine{% endif %}" title="{{ m.created_at | forum_when }}">
+          <p>{{ m.body }}</p>
+          {% if m.post_id %}
+          <a href="/forum/{{ m.post_id }}?back={{ ('/chat/' ~ peer.id)|urlencode }}">{{ m.post_title or '查看帖子' }}</a>
+          {% endif %}
+        </div>
+        {% if m.sender_id != user.id %}<a class="say-report" href="/report?kind=message&id={{ m.id }}&back={{ ('/chat/' ~ peer.id)|urlencode }}">举报</a>{% endif %}
       </div>
       {% else %}
-      <p class="muted">打个招呼吧。</p>
+      <p class="chat-empty">打个招呼吧。</p>
       {% endfor %}
     </div>
+    <button class="chat-more" type="button" hidden>有新消息 ↓</button>
     {% if chat_note %}
-    <p class="muted">{{ chat_note }}</p>
+    <p class="muted chat-note">{{ chat_note }}</p>
     {% else %}
-    <form method="post" action="/chat/{{ peer.id }}" class="stack">
-      <label>消息 <textarea name="body" required rows="3" placeholder="说点什么"></textarea></label>
-      <button class="btn gold" type="submit">发送</button>
+    <form method="post" action="/chat/{{ peer.id }}" class="chat-form">
+      <textarea name="body" required rows="1" maxlength="1200" aria-label="消息" placeholder="说点什么"></textarea>
+      <button class="ask-round" type="submit" title="发送" aria-label="发送"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"></path></svg></button>
     </form>
     {% endif %}
-    <script>
-      var log = document.querySelector(".chat-log");
-      if (log) log.scrollTop = log.scrollHeight;
-    </script>
     {% else %}
     <p class="muted">选左边的一个人，或者从主页发起私聊。</p>
     {% endif %}
   </div>
 </section>
+<script>if (window.startChat) window.startChat();</script>
 {% endblock %}

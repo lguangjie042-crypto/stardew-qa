@@ -1487,6 +1487,39 @@ def mark_likes_read(conn, user_id: int) -> None:
     _mark_stamp(conn, "like_reads", user_id)
 
 
+def latest_message(conn, user_id: int) -> int:
+    """和这个人有关的最后一条私信编号。聊天页拿它判断有没有新消息。"""
+    row = conn.execute(
+        """
+        SELECT MAX(
+            COALESCE((SELECT MAX(id) FROM messages WHERE sender_id=?), 0),
+            COALESCE((SELECT MAX(id) FROM messages WHERE recipient_id=?), 0)
+        ) AS latest
+        """,
+        (user_id, user_id),
+    ).fetchone()
+    return int(row["latest"])
+
+
+def with_times(messages, gap_minutes: int = 10) -> list[dict]:
+    """隔了一阵才说的话，前面标一次时间；连着说的不重复标。"""
+    items = []
+    last = None
+    for row in messages:
+        item = dict(row)
+        try:
+            moment = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00"))
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=timezone.utc)
+        except ValueError:
+            moment = None
+        near = moment and last and moment - last < timedelta(minutes=gap_minutes)
+        item["when"] = "" if near else forum_when(row["created_at"])
+        last = moment
+        items.append(item)
+    return items
+
+
 def conversations(conn, user_id: int):
     rows = conn.execute(
         """
@@ -1550,6 +1583,17 @@ def likes_page(request: Request, next: str = "/chat"):
     )
 
 
+@app.get("/api/chat/latest")
+def chat_latest(request: Request):
+    user = current_user(request)
+    if not user:
+        return JSONResponse({"ok": False}, status_code=401)
+    conn = connect()
+    latest = latest_message(conn, user["id"])
+    conn.close()
+    return JSONResponse({"latest": latest}, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/chat")
 def chat_home(request: Request):
     redirect = login_required(request, "/chat")
@@ -1557,13 +1601,14 @@ def chat_home(request: Request):
         return redirect
     user = current_user(request)
     conn = connect()
+    latest = latest_message(conn, user["id"])
     threads = conversations(conn, user["id"])
     unread = notices_unread(conn, user["id"])
     liked = likes_unread(conn, user["id"])
     conn.close()
     return templates.TemplateResponse(
         "chat.html",
-        ctx(request, threads=threads, peer=None, messages=[], unread=unread, likes_unread=liked),
+        ctx(request, threads=threads, peer=None, messages=[], unread=unread, likes_unread=liked, latest=latest),
     )
 
 
@@ -1583,6 +1628,8 @@ def chat_thread(request: Request, peer_id: int):
     if not peer:
         conn.close()
         raise HTTPException(404, "没有这个账号")
+    # 先记编号再取消息：中间刚好来了新的，页面下次检查还会补上。
+    latest = latest_message(conn, user["id"])
     conn.execute(
         "UPDATE messages SET seen=1 WHERE recipient_id=? AND sender_id=?",
         (user["id"], peer_id),
@@ -1607,8 +1654,8 @@ def chat_thread(request: Request, peer_id: int):
     return templates.TemplateResponse(
         "chat.html",
         ctx(
-            request, threads=threads, peer=peer, messages=messages, unread=unread, likes_unread=liked,
-            chat_note=chat_note, blocked=blocked,
+            request, threads=threads, peer=peer, messages=with_times(messages), unread=unread, likes_unread=liked,
+            chat_note=chat_note, blocked=blocked, latest=latest,
         ),
     )
 

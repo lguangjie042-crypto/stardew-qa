@@ -4,6 +4,7 @@
 {% block content %}
 <div class="valley-day">
   <div class="valley-day-sky" aria-hidden="true"></div>
+  <div class="valley-dawn" aria-hidden="true"></div>
   <div class="valley-day-far" aria-hidden="true"></div>
   <button class="valley-sun" type="button" aria-label="太阳"></button>
   <div class="valley-day-clouds" aria-hidden="true"></div>
@@ -16,10 +17,7 @@
   <div class="valley-clouds" aria-hidden="true"></div>
   <button class="valley-moon" type="button" aria-label="月亮"></button>
   <div class="valley-far" aria-hidden="true"></div>
-  <div class="valley-fore" aria-hidden="true">
-    <div class="valley-near"></div>
-    <div class="valley-ground"></div>
-  </div>
+  <div class="valley-near" aria-hidden="true"></div>
 </div>
 <section class="valley-hero">
   <img class="valley-title" src="/static/stardew-wordmark.png?v=1" alt="Stardew Valley">
@@ -54,47 +52,51 @@
 <script>
   (function () {
     if (window.__valleyUnbind) window.__valleyUnbind();
-    var night = document.querySelector(".valley-night");
-    var clouds = document.querySelector(".valley-clouds");
-    var far = document.querySelector(".valley-far");
-    var fore = document.querySelector(".valley-fore");
-    var moon = document.querySelector(".valley-moon");
-    var daySky = document.querySelector(".valley-day-sky");
-    var dayFar = document.querySelector(".valley-day-far");
-    var dayClouds = document.querySelector(".valley-day-clouds");
-    var dayNear = document.querySelector(".valley-day-near");
-    var sun = document.querySelector(".valley-sun");
-    var pin = document.querySelector(".valley-pin");
-    var shade = document.querySelector(".valley-shade");
-    var glow = document.querySelector(".valley-glow");
-    if (!fore || !moon || !sun || !dayNear) return;
+    var root = document.querySelector(".valley-night");
+    if (!root) return;
+    function pick(name) { return document.querySelector(name); }
+    var nightSky = pick(".valley-sky");
+    var clouds = pick(".valley-clouds");
+    var far = pick(".valley-far");
+    var near = pick(".valley-near");
+    var moon = pick(".valley-moon");
+    var dawn = pick(".valley-dawn");
+    var scenery = [nightSky, clouds, far, near, pick(".valley-day-far"), pick(".valley-day-clouds"), pick(".valley-day-near")];
+    var sun = pick(".valley-sun");
+    var shade = pick(".valley-shade");
+    var glow = pick(".valley-glow");
+    var hero = pick(".valley-hero");
+    var stage = pick(".valley-stage");
+    var pin = pick(".valley-pin");
+    var calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+    // 月亮在 1024×576 夜景图里的位置。
     var cut = { x: 672, y: 66, w: 177, h: 178 };
     var sceneW = 1024;
     var sceneH = 576;
-    var moonDisc = 42 / 177;
-    var sunOuterFrac = 516.1 / 518.5;
-    var cloudPx = null;
-    var sunSamples = null;
-    var cm = 0;
+    var LAG = 110; // 画面追上滚动的快慢，毫秒，越大越柔。
+    var m = null;
     var frame = 0;
+    var last = 0;
+    var shown = window.scrollY || 0;
+    // 刚进页面时会先恢复滚动位置，这段时间直接到位，不播追赶。
+    var snapUntil = performance.now() + 250;
 
-    function cmPx() {
-      if (cm) return cm;
+    // 用 1cm 和 100vh 量尺寸。100vh 不随手机地址栏伸缩，背景不会跟着跳。
+    function measureUnits() {
       var probe = document.createElement("div");
-      probe.style.cssText = "position:absolute;left:0;top:0;width:1cm;height:1px;visibility:hidden;pointer-events:none;";
+      probe.style.cssText = "position:absolute;left:0;top:0;width:1cm;height:100vh;visibility:hidden;pointer-events:none;";
       document.body.appendChild(probe);
-      cm = probe.getBoundingClientRect().width || 37.7952755906;
+      var box = probe.getBoundingClientRect();
       probe.remove();
-      return cm;
+      return { cm: box.width || 37.7952755906, vh: box.height || window.innerHeight };
     }
 
-    function sceneLayout(vw, vh) {
+    function sceneLayout(vw, vh, unit) {
       var scale = Math.max(vw / sceneW, vh / sceneH);
       var scenePxW = sceneW * scale;
       var scenePxH = sceneH * scale;
       var ox = (vw - scenePxW) / 2;
       var oy = (vh - scenePxH) / 2;
-      var unit = cmPx();
       var moonW = cut.w * scale;
       var moonH = cut.h * scale;
       var pad = 8;
@@ -111,10 +113,8 @@
       if (scenePxH > vh) {
         oy = Math.max(Math.min(oy, 0), vh - scenePxH);
       }
-      var moonR = moonW * moonDisc;
       var sunW = Math.max(32, moonW - unit * 1.8);
       var sunH = Math.max(32, moonH - unit * 1.8);
-      var sunR = Math.max(8, moonR - unit * 0.9);
       return {
         scale: scale,
         scenePxW: scenePxW,
@@ -125,224 +125,161 @@
         moonH: moonH,
         sunW: sunW,
         sunH: sunH,
-        sunR: sunR,
-        unit: unit,
-        startX: ox + 390 * scale,
-        startY: -sunR * 0.62,
+        // 太阳从山脊后面升起，停在右上角。窄屏时起点也要留在画面里。
+        startX: Math.max(ox + 390 * scale, vw * 0.3),
+        startY: oy + scenePxH * 0.9,
         endX: vw - sunW / 2 - 16 - unit,
         endY: sunH / 2 + 16 + unit * 0.5
       };
     }
 
-    function metrics() {
+    function px(value) { return Math.round(value) + "px"; }
+
+    // 只在进页面和改变窗口大小时量一次，滚动时不再碰排版。
+    function layout() {
+      var units = measureUnits();
       var rawW = window.innerWidth;
-      var rawH = window.innerHeight;
+      var rawH = units.vh;
       var framed = rawW >= 1600;
       var s = framed ? Math.min(rawW / 1440, rawH / 900) : 1;
       var shiftX = framed ? (rawW - 1440 * s) / 2 : 0;
-      document.body.style.setProperty("--land-s", String(s));
-      var hero = document.querySelector(".valley-hero");
-      if (hero) {
-        if (framed) {
-          var sky = document.querySelector(".sky");
-          var head = document.querySelector(".top");
-          var chrome = (sky ? sky.offsetHeight : 0) + (head ? head.offsetHeight : 0);
-          var extra = chrome * (s - 1);
-          hero.style.paddingTop = (63 * s + extra) + "px";
-          hero.style.minHeight = (900 * s + extra) + "px";
-        } else {
-          hero.style.paddingTop = "";
-          hero.style.minHeight = "";
-        }
+      var body = document.body.style;
+      body.setProperty("--land-s", String(s));
+      if (framed) {
+        var sky = document.querySelector(".sky");
+        var head = document.querySelector(".top");
+        var chrome = (sky ? sky.offsetHeight : 0) + (head ? head.offsetHeight : 0);
+        var extra = chrome * (s - 1);
+        hero.style.paddingTop = (63 * s + extra) + "px";
+        hero.style.minHeight = (900 * s + extra) + "px";
+      } else {
+        hero.style.paddingTop = "";
+        hero.style.minHeight = "";
       }
-      var L = sceneLayout(framed ? 1440 : rawW, framed ? 900 : rawH);
+      var L = sceneLayout(framed ? 1440 : rawW, framed ? 900 : rawH, units.cm);
       var ox = L.ox * s + shiftX;
       var oy = L.oy * s;
       var scale = L.scale * s;
-      var scenePxW = L.scenePxW * s;
-      var scenePxH = L.scenePxH * s;
-      var moonW = L.moonW * s;
-      var moonH = L.moonH * s;
-      var sunW = L.sunW * s;
-      var sunH = L.sunH * s;
-      var sunR = L.sunR * s;
-      document.body.style.setProperty("--scene-x", Math.round(ox) + "px");
-      document.body.style.setProperty("--scene-y", Math.round(oy) + "px");
-      document.body.style.setProperty("--scene-w", Math.round(scenePxW) + "px");
-      document.body.style.setProperty("--scene-h", Math.round(scenePxH) + "px");
-      moon.style.left = Math.round(ox + cut.x * scale) + "px";
-      moon.style.top = Math.round(oy + cut.y * scale) + "px";
-      moon.style.width = Math.round(moonW) + "px";
-      moon.style.height = Math.round(moonH) + "px";
-      moon.style.marginLeft = (L.unit * 2 * s) + "px";
-      return {
-        vw: rawW,
-        vh: framed ? 900 * s : rawH,
-        scale: scale,
-        ox: ox,
-        oy: oy,
-        moonW: moonW,
-        moonH: moonH,
-        sunW: sunW,
-        sunH: sunH,
-        sunR: sunR,
+      body.setProperty("--scene-x", px(ox));
+      body.setProperty("--scene-y", px(oy));
+      body.setProperty("--scene-w", px(L.scenePxW * s));
+      body.setProperty("--scene-h", px(L.scenePxH * s));
+      moon.style.left = px(ox + cut.x * scale + units.cm * 2 * s);
+      moon.style.top = px(oy + cut.y * scale);
+      moon.style.width = px(L.moonW * s);
+      moon.style.height = px(L.moonH * s);
+      sun.style.width = px(L.sunW * s);
+      sun.style.height = px(L.sunH * s);
+      var vh = framed ? 900 * s : rawH;
+      var stageBottom = stage.getBoundingClientRect().bottom + window.scrollY;
+      m = {
+        vh: vh,
+        sunW: L.sunW * s,
+        sunH: L.sunH * s,
         startX: L.startX * s + shiftX,
         startY: L.startY * s,
-        unit: L.unit * s,
         endX: L.endX * s + shiftX,
         endY: L.endY * s,
-        viewW: rawW,
-        viewH: rawH
+        // 月亮要落到山脊后面才算落完。
+        moonDrop: oy + L.scenePxH * s * 0.78 - (oy + cut.y * scale),
+        // 滚过这里，轮播图不再固定，太阳跟着一起往上走。
+        releaseY: stageBottom - pin.offsetHeight - vh * 0.25
       };
     }
 
-    function prepMasks() {
-      if (!cloudImg.naturalWidth || !sunImg.naturalWidth) return;
-      var c = document.createElement("canvas");
-      c.width = cloudImg.naturalWidth;
-      c.height = cloudImg.naturalHeight;
-      var ctx = c.getContext("2d", { willReadFrequently: true });
-      ctx.drawImage(cloudImg, 0, 0);
-      cloudPx = ctx.getImageData(0, 0, c.width, c.height).data;
-      var s = document.createElement("canvas");
-      s.width = sunImg.naturalWidth;
-      s.height = sunImg.naturalHeight;
-      var sctx = s.getContext("2d", { willReadFrequently: true });
-      sctx.drawImage(sunImg, 0, 0);
-      var data = sctx.getImageData(0, 0, s.width, s.height).data;
-      var step = 16;
-      var samples = [];
-      for (var y = 0; y < s.height; y += step) {
-        for (var x = 0; x < s.width; x += step) {
-          var a = data[(y * s.width + x) * 4 + 3];
-          if (a > 36) samples.push([x / s.width, y / s.height, a / 255]);
-        }
-      }
-      sunSamples = samples;
+    function clamp(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+    // 从 a 到 b 平滑地由 0 变 1，两头都不突然。
+    function ramp(t, a, b) {
+      var u = clamp((t - a) / (b - a));
+      return u * u * (3 - 2 * u);
+    }
+    function move(el, x, y) {
+      el.style.transform = "translate3d(" + x.toFixed(2) + "px," + y.toFixed(2) + "px,0)";
+    }
+    function fade(el, value) { el.style.opacity = value.toFixed(3); }
+
+    // 所有画面都只由滚动进度 t 决定：月落 → 黎明 → 日出 → 白天。
+    function draw(y) {
+      var t = clamp(y / m.vh);
+      var still = calm.matches;
+      var skyNight = still ? 1 - ramp(t, 0.2, 0.7) : 1 - ramp(t, 0.06, 0.46);
+      var landNight = still ? skyNight : 1 - ramp(t, 0.24, 0.62);
+      fade(nightSky, skyNight);
+      fade(clouds, skyNight);
+      fade(far, skyNight); // 远山图上沿带着一圈夜空和云，要和天空一起淡
+      fade(near, landNight);
+      fade(moon, still ? skyNight : 1 - ramp(t, 0.18, 0.3));
+      fade(dawn, still ? 0 : 1 - ramp(t, 0.46, 0.86));
+      fade(shade, still ? 0 : 0.5 * (1 - ramp(t, 0.18, 0.66)));
+
+      // 天空、云、远山、近山是从同一张画切开的，错开移动会露出缝，所以整幅一起慢慢推近。
+      var push = "scale(" + (still ? 1 : 1 + 0.06 * t).toFixed(5) + ")";
+      scenery.forEach(function (el) { el.style.transform = push; });
+      move(moon, 0, still ? 0 : m.moonDrop * (ramp(t, -0.1, 0.36) - ramp(0, -0.1, 0.36)));
+
+      var rise = still ? 1 : clamp((t - 0.28) / 0.68);
+      var across = rise * rise * (3 - 2 * rise);
+      var up = Math.sin(rise * Math.PI / 2);
+      var follow = Math.min(0, m.releaseY - y);
+      var cx = m.startX + (m.endX - m.startX) * across;
+      var cy = m.startY + (m.endY - m.startY) * up + follow;
+      move(sun, cx - m.sunW / 2, cy - m.sunH / 2);
+      move(glow, cx, cy);
+      fade(glow, still ? 0 : ramp(t, 0.26, 0.5) * (1 - 0.75 * ramp(t, 0.6, 1)));
+
+      moon.style.pointerEvents = skyNight > 0.4 && t < 0.3 ? "auto" : "none";
+      sun.style.pointerEvents = t > 0.45 ? "auto" : "none";
     }
 
-    function geomExposure(cx, cy, r, vw, vh) {
-      if (!(r > 0)) return 0;
-      var n = 0;
-      var vis = 0;
-      for (var i = 0; i < 7; i++) {
-        var rr = r * Math.sqrt((i + 0.5) / 7);
-        var steps = 8 + i * 3;
-        for (var k = 0; k < steps; k++) {
-          var a = (k / steps) * 6.283185307179586;
-          n++;
-          var x = cx + Math.cos(a) * rr;
-          var y = cy + Math.sin(a) * rr;
-          if (x >= 0 && y >= 0 && x <= vw && y <= vh) vis++;
-        }
-      }
-      return n ? vis / n : 0;
-    }
-
-    function exposure(cx, cy, m, cloudTx, cloudTy) {
-      if (!sunSamples || !cloudPx) return geomExposure(cx, cy, m.sunR, m.viewW, m.viewH);
-      var left = cx - m.sunW / 2;
-      var top = cy - m.sunH / 2;
-      var total = 0;
-      var vis = 0;
-      var cw = 1024;
-      var ch = 576;
-      for (var i = 0; i < sunSamples.length; i++) {
-        var u = sunSamples[i][0];
-        var v = sunSamples[i][1];
-        var wgt = sunSamples[i][2];
-        total += wgt;
-        var sx = left + u * m.sunW;
-        var sy = top + v * m.sunH;
-        if (sx < 0 || sy < 0 || sx > m.viewW || sy > m.viewH) continue;
-        var ix = (sx - cloudTx - m.ox) / m.scale;
-        var iy = (sy - cloudTy - m.oy) / m.scale;
-        if (ix < 0 || iy < 0 || ix >= cw || iy >= ch) {
-          vis += wgt;
-          continue;
-        }
-        var px = ((iy + 0.5) | 0) * cw + ((ix + 0.5) | 0);
-        if (px < 0 || px >= cw * ch) continue;
-        if (cloudPx[px * 4 + 3] < 150) vis += wgt;
-      }
-      return total ? vis / total : 0;
-    }
-
-    function apply() {
-      if (!fore.isConnected) {
+    function tick(now) {
+      frame = 0;
+      if (!root.isConnected) {
         if (window.__valleyUnbind) window.__valleyUnbind();
         return;
       }
-      var m = metrics();
-      var t = Math.max(0, Math.min(1, (window.scrollY || 0) / m.vh));
-      var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      var slideU = Math.max(0, Math.min(1, (t - 0.34) / 0.58));
-      var slide = reduce ? (t > 0.5 ? 1 : 0) : (slideU * slideU * (3 - 2 * slideU));
-      var dropU = Math.max(0, Math.min(1, (t - 0.22) / 0.7));
-      var drop = reduce ? slide : (dropU * dropU * (3 - 2 * dropU));
-      var cx = m.startX + (m.endX - m.startX) * slide;
-      var cy = m.startY + (m.endY - m.startY) * drop;
-      var follow = 0;
-      if (pin) follow = Math.min(0, pin.getBoundingClientRect().top - m.vh * 0.25);
-      var sunCy = cy + follow;
-      sun.style.width = Math.round(m.sunW) + "px";
-      sun.style.height = Math.round(m.sunH) + "px";
-      sun.style.left = (cx - m.sunW / 2) + "px";
-      sun.style.top = (sunCy - m.sunH / 2) + "px";
-
-      var cloudTx = 0;
-      var cloudTy = reduce ? 0 : (1 - t) * m.vh * 0.2;
-      var farTy = reduce ? 0 : (1 - t) * m.vh * 0.045;
-      var nearTy = reduce ? 0 : (1 - t) * m.vh * 0.11;
-      var skyTy = reduce ? 0 : (1 - t) * m.vh * 0.015;
-      if (daySky) daySky.style.transform = "translate(0," + Math.round(skyTy) + "px)";
-      if (dayFar) dayFar.style.transform = "translate(0," + Math.round(farTy) + "px)";
-      if (dayNear) dayNear.style.transform = "translate(0," + Math.round(nearTy) + "px)";
-      if (dayClouds) dayClouds.style.transform = "translate(" + Math.round(cloudTx) + "px," + Math.round(cloudTy) + "px)";
-
-      var light = reduce ? t : exposure(cx, cy, m, cloudTx, cloudTy);
-      if (t <= 0.001) light = 0;
-      light = Math.max(0, Math.min(1, light));
-      // 太阳还没露出来时继续盖着夜景，避免白天图层被压黑后整屏变黑。
-      var nightA = 1 - Math.min(1, light / 0.42);
-      if (night) night.style.opacity = String(nightA);
-      moon.style.pointerEvents = nightA > 0.4 ? "auto" : "none";
-      var lit = Math.max(0, Math.min(1, light));
-      if (shade) shade.style.opacity = (1 - lit).toFixed(3);
-      if (glow) {
-        var glowA = Math.sin(Math.max(0, Math.min(1, light)) * Math.PI) * 0.72;
-        glow.style.opacity = String(glowA);
-        glow.style.background = "radial-gradient(circle at " + cx.toFixed(1) + "px " + sunCy.toFixed(1) + "px, rgba(255,236,180,0.95) 0%, rgba(255,196,80,0.42) 22%, rgba(255,160,40,0) 56%)";
-      }
-
-      var shift = t * m.vh;
-      fore.style.transform = "translate(0," + Math.round(-shift) + "px)";
-      if (far) far.style.transform = "translate(0," + Math.round(-(reduce ? shift : shift * 0.72)) + "px)";
-      if (clouds) clouds.style.transform = "translate(0," + Math.round(-(reduce ? 0 : shift * 0.36)) + "px)";
+      var target = window.scrollY || 0;
+      var gap = target - shown;
+      // 按经过的时间追赶，60Hz 和 144Hz 屏幕手感一样。
+      var dt = last ? Math.min(64, now - last) : 16;
+      last = now;
+      if (calm.matches || now < snapUntil || Math.abs(gap) < 0.3) shown = target;
+      else shown += gap * (1 - Math.exp(-dt / LAG));
+      draw(shown);
+      if (shown !== target) wake();
+      else last = 0;
+    }
+    function wake() {
+      if (!frame) frame = window.requestAnimationFrame(tick);
+    }
+    function relayout() {
+      if (!root.isConnected) return;
+      layout();
+      wake();
     }
 
-    function onScroll() {
-      if (frame) return;
-      frame = window.requestAnimationFrame(function () {
-        frame = 0;
-        apply();
+    layout();
+    draw(shown);
+    window.addEventListener("scroll", wake, { passive: true });
+    window.addEventListener("resize", relayout);
+    window.addEventListener("load", relayout);
+    calm.addEventListener("change", wake);
+
+    var seen = null;
+    (function initReveal() {
+      if (calm.matches || !window.IntersectionObserver) return;
+      var items = document.querySelectorAll(".valley-blurb, .valley-carousel, .landing-cta-inner > *");
+      seen = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          entry.target.classList.add("is-in");
+          seen.unobserve(entry.target);
+        });
+      }, { rootMargin: "0px 0px -6% 0px", threshold: 0.1 });
+      items.forEach(function (el) {
+        el.classList.add("reveal");
+        seen.observe(el);
       });
-    }
-
-    var cloudImg = new Image();
-    var sunImg = new Image();
-    function onMask() {
-      if (!cloudImg.naturalWidth || !sunImg.naturalWidth) return;
-      prepMasks();
-      apply();
-    }
-    cloudImg.onload = onMask;
-    sunImg.onload = onMask;
-    cloudImg.src = "/static/day-clouds.png?v=1";
-    sunImg.src = "/static/day-sun.png?v=3";
-    apply();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
+    })();
 
     var faceStops = [];
     function rememberFace(key) {
@@ -472,11 +409,12 @@
     })();
 
     window.__valleyUnbind = function () {
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("scroll", wake);
+      window.removeEventListener("resize", relayout);
+      window.removeEventListener("load", relayout);
+      calm.removeEventListener("change", wake);
       if (frame) window.cancelAnimationFrame(frame);
-      cloudImg.onload = null;
-      sunImg.onload = null;
+      if (seen) seen.disconnect();
       faceStops.forEach(function (fn) { fn(); });
       window.__valleyUnbind = null;
     };

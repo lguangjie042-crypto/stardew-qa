@@ -909,9 +909,11 @@ dialog.thread::backdrop { background: rgba(42, 28, 18, .45); }
   display: block;
   stroke: currentColor;
   fill: none;
-  stroke-width: 1.8;
+  stroke-width: 2px;
   stroke-linejoin: miter;
 }
+/* 两个图标按各自的画框放大到差不多大，线条一样粗 */
+.msg-entry svg path { vector-effect: non-scaling-stroke; }
 .msg-entry.unread svg { fill: #e23b3b; stroke: #e23b3b; }
 .notice-sheet { padding: 0; }
 .notice-bar {
@@ -1157,7 +1159,7 @@ body.landing .valley-night { z-index: 2; }
 body.landing .valley-sky,
 body.landing .valley-clouds,
 body.landing .valley-far,
-body.landing .valley-fore,
+body.landing .valley-near,
 body.landing .valley-day-sky,
 body.landing .valley-day-clouds,
 body.landing .valley-day-far,
@@ -1192,10 +1194,10 @@ body.landing .valley-moon {
   cursor: pointer;
 }
 body.landing .valley-moon.is-face {
-  background-image: url("/static/valley-moon-face.png?v=4");
+  background-image: url("/static/valley-moon-face.png?v=5");
 }
 body.landing .valley-moon.is-face.is-blink {
-  background-image: url("/static/valley-moon-blink.png?v=5");
+  background-image: url("/static/valley-moon-blink.png?v=6");
 }
 body.landing .valley-moon:hover { filter: brightness(1.16); }
 body.landing .valley-moon:active { filter: brightness(1.32); }
@@ -1207,11 +1209,9 @@ body.landing .valley-far {
   z-index: 3;
   background-image: url("/static/valley-far.png?v=1");
 }
-body.landing .valley-fore { z-index: 4; }
 body.landing .valley-near {
-  position: absolute;
-  inset: 0;
-  background: url("/static/valley-near.png?v=1") var(--scene-x, center) var(--scene-y, center) / var(--scene-w, cover) var(--scene-h, cover) no-repeat;
+  z-index: 4;
+  background-image: url("/static/valley-near.png?v=1");
 }
 body.landing .valley-near::after {
   content: "";
@@ -1228,25 +1228,34 @@ body.landing .valley-near::after {
   );
   pointer-events: none;
 }
-body.landing .valley-ground {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 100%;
-  height: 260vh;
-  background: linear-gradient(to bottom, #172a32 0%, #142838 28%, #101820 100%);
-}
 body.landing .valley-day-sky {
   z-index: 0;
   background-image: url("/static/day-sky.png?v=2");
 }
+/* 黎明的天色，盖在蓝天上，太阳升高后淡掉。 */
+body.landing .valley-dawn {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    #2c2f63 0%,
+    #6a4585 24%,
+    #c65f86 44%,
+    #f58a66 60%,
+    #ffc27a 74%
+  );
+}
 body.landing .valley-day-far {
-  z-index: 1;
+  z-index: 3;
   background-image: url("/static/day-far.png?v=2");
 }
 body.landing .valley-sun {
   position: fixed;
-  z-index: 7;
+  left: 0;
+  top: 0;
+  z-index: 2;
   width: 0;
   height: 0;
   margin: 0;
@@ -1271,7 +1280,7 @@ body.landing .valley-sun:focus-visible {
   outline-offset: 4px;
 }
 body.landing .valley-day-clouds {
-  z-index: 3;
+  z-index: 1;
   background-image: url("/static/day-clouds.png?v=1");
 }
 body.landing .valley-day-near {
@@ -1283,16 +1292,30 @@ body.landing .valley-shade {
   inset: 0;
   z-index: 5;
   pointer-events: none;
-  background: #101820;
-  opacity: 1;
+  background: #101a34;
+  opacity: 0.5;
 }
+/* 太阳的光晕：一块画好的圆，滚动时只移动位置。 */
 body.landing .valley-glow {
   position: fixed;
-  inset: 0;
+  left: -70vmax;
+  top: -70vmax;
   z-index: 6;
+  width: 140vmax;
+  height: 140vmax;
   pointer-events: none;
   opacity: 0;
+  background: radial-gradient(circle closest-side, rgba(255, 232, 170, 0.75) 0%, rgba(255, 190, 90, 0.34) 26%, rgba(255, 150, 60, 0.12) 58%, rgba(255, 140, 50, 0) 100%);
 }
+body.landing .valley-sky,
+body.landing .valley-clouds,
+body.landing .valley-far,
+body.landing .valley-near,
+body.landing .valley-day-far,
+body.landing .valley-day-clouds,
+body.landing .valley-day-near { transform-origin: 50% 100%; }
+body.landing .valley-day > *,
+body.landing .valley-night > * { will-change: transform, opacity; }
 .valley-hero {
   position: relative;
   z-index: 5;
