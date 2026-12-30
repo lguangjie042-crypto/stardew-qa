@@ -145,7 +145,7 @@ def startup() -> None:
             pass
 
     # 云端模型不用 Ollama，也就不用准备向量库。
-    if os.environ.get("VERCEL") or chat_model.provider() == "cloud":
+    if chat_model.provider() == "cloud":
         return
     import threading
 

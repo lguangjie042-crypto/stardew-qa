@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import sqlite3
 from pathlib import Path
 
@@ -13,11 +12,6 @@ _DB_FILE: Path | None = None
 def db_file() -> Path:
     global _DB_FILE
     if _DB_FILE is not None:
-        return _DB_FILE
-    if os.environ.get("VERCEL"):
-        folder = Path("/tmp/stardew-qa")
-        folder.mkdir(parents=True, exist_ok=True)
-        _DB_FILE = folder / "app.db"
         return _DB_FILE
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     _DB_FILE = DB_PATH
