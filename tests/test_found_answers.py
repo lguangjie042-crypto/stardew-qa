@@ -57,8 +57,36 @@ class FoundAnswersTest(unittest.TestCase):
         self.assertIn("要等到春季13日的复活节才能买种子", _row(notes, "草莓"))
         self.assertIn("先修好巴士", _row(notes, "大黄"))
         self.assertIn("不用等的作物里，最赚钱的是土豆", notes)
+        self.assertIn("第一句写最赚钱的是草莓", notes)
         # 点名比较两种作物时，不用再推荐别的。
         self.assertNotIn("不用等的作物里", _notes("草莓和蓝莓哪个更赚钱"))
+
+    def test_ranking_gives_one_figure_for_potatoes(self) -> None:
+        row = _row(_notes("第一年春天种什么最赚钱"), "土豆")
+        self.assertIn("8.33金/天（有时会多收", row)
+        self.assertNotIn("5.0金/天", row)
+        # 只问土豆时，两个数都给，并说清楚差别。
+        self.assertIn("5.0金/天（每次只收1个时）", _row(_notes("土豆的收益是多少"), "土豆"))
+
+    def test_no_money_at_the_start_is_about_earning(self) -> None:
+        for question in ("刚开局没钱咋整", "开局没钱怎么办？", "新手怎么赚钱"):
+            with self.subTest(question):
+                notes = _notes(question)
+                self.assertIn("15 个防风草种子", notes)
+                self.assertIn("土豆；每日收益 8.33金/天", notes)
+                for word in ("送礼", "发礼物", "鼠标", "草莓"):
+                    self.assertNotIn(word, notes)
+        broke = _notes("没钱了怎么办")
+        self.assertIn("春季：土豆；", broke)
+        self.assertNotIn("夏季：土豆", broke)
+        self.assertNotIn("夏季：葡萄", broke)
+        self.assertIn("秋季：葡萄", broke)
+        self.assertNotIn("存档", broke)
+        self.assertNotIn("400金", broke.split("\n\n")[0])
+        self.assertIn("第一句写最赚钱的是杨桃（夏季种）", _notes("怎么赚钱"))
+        for question in ("新手怎么养鸡赚钱", "新手怎么种草莓赚钱", "没钱买背包怎么办"):
+            with self.subTest(question):
+                self.assertNotIn("第一笔钱", _notes(question))
 
     def test_animal_income_lists_facts_without_a_ranking(self) -> None:
         notes = _notes("养什么动物最赚钱")
