@@ -1046,8 +1046,10 @@ _PER_DAY = re.compile(
 )
 
 
-def _daily_profit(text: str, first_year: bool) -> list[tuple[float, str]]:
-    """作物小节里写好的每日收益，原样取出，脚注编号换成脚注内容。"""
+def _daily_profit(text: str, first_year: bool, ranking: bool = False) -> list[tuple[float, str]]:
+    """作物小节里写好的每日收益，原样取出，脚注编号换成脚注内容。
+
+    土豆有时多收一个，Wiki 写了「没有多收」和「平均」两个数。排名时只留平均数，免得新手不知道看哪个。"""
     flat = re.sub(r"\s+", " ", text)
     footnotes = dict(re.findall(r" ([1-9]) (\D+?)(?= [1-9] |$)", flat[flat.rfind("/天") :]))
     found = []
@@ -1056,16 +1058,25 @@ def _daily_profit(text: str, first_year: bool) -> list[tuple[float, str]]:
         if first_year and label == "春季第一日":
             continue
         remark = remark or footnotes.get(mark, "").strip()
+        if remark.startswith("没有额外的"):
+            if ranking:
+                continue
+            remark = "每次只收1个时"
+        remark = re.sub(r"^([\d.]+)个[^/]+/收获$", r"有时会多收，按平均每次收\1个算", remark)
         value = float(amount.replace("≈", "").replace("−", "-"))
         shown = f"{label} " if label else ""
         found.append((value, f"{shown}{amount}金/天" + (f"（{remark}）" if remark else "")))
     return found
 
 
-def _grows_in(facts: dict[str, str], seasons: list[str]) -> bool:
+def _planting_season(facts: dict[str, str]) -> str:
     # 葡萄的「夏季（夏季种子、采集）」是野外采集，不是种下去的。
     text = re.sub(r"[^\s（）]+\s*（[^）]*采集[^）]*）", "", _season_text(facts))
-    return _matches_season({"season": text}, seasons)
+    return text.strip(" •、\n")
+
+
+def _grows_in(facts: dict[str, str], seasons: list[str]) -> bool:
+    return _matches_season({"season": _planting_season(facts)}, seasons)
 
 
 def _festival_days(pages: list[dict]) -> dict[str, str]:
@@ -1107,7 +1118,7 @@ def _profit_note(plan: AskPlan, pages: list[dict]) -> tuple[str, list[dict]] | N
         for name in names:
             page = _find_page(pages, name)
             text = sections.get(name, "")
-            profits = _daily_profit(text, first_year)
+            profits = _daily_profit(text, first_year, ranking=not named)
             if not page or not profits or (named and name not in named):
                 continue
             facts = page.get("facts") or {}
@@ -1119,6 +1130,8 @@ def _profit_note(plan: AskPlan, pages: list[dict]) -> tuple[str, list[dict]] | N
             seed = _find_page(pages, facts.get("seed") or "") or _find_page(pages, f"{name}种子")
             offers = _buy_offers(seed["facts"]) if seed else []
             bits = [name, f"每日收益 {'、'.join(shown for _value, shown in profits)}"]
+            if not plan.seasons and _planting_season(facts):
+                bits.append(f"季节 {_planting_season(facts)}")
             if offers:
                 bits.append(f"种子 {'、'.join(offers)}")
             wait = _seed_wait(offers, days)
@@ -1148,11 +1161,57 @@ def _profit_note(plan: AskPlan, pages: list[dict]) -> tuple[str, list[dict]] | N
             lines += [label, *(row[1] for row in rows)]
     ready = [row for row in regular if _title(row[2]) not in waits]
     if not named and ready and ready[0] is not regular[0]:
+        best, now = (
+            _title(row[2]) + ("" if plan.seasons else f"（{_planting_season(row[2]['facts'])}种）") for row in (regular[0], ready[0])
+        )
         lines.append(
-            f"不用等的作物里，最赚钱的是{_title(ready[0][2])}。"
-            "回答时写明最赚钱的那种什么时候、在哪里才能买到种子，再说在那之前种什么。"
+            f"不用等的作物里，最赚钱的是{now}。"
+            f"回答时第一句写最赚钱的是{best}，写明什么时候、在哪里才能买到种子；"
+            f"第二句再写买到之前种{now}。两种都写上每日收益和种子价格。"
         )
     return "\n".join(lines), [hub, *(row[2] for row in regular + special)]
+
+
+def _cheap_crops(note: str, pages: list[dict]) -> str:
+    """手头没钱时，每季只留种子最多 60 金、马上能买到的两种。按季节分好，免得模型把季节写错。"""
+    lines = ["【种子便宜的作物】杂货店就能买到，每季列出每日收益最高的两种："]
+    rows = [row for row in note.splitlines() if "；种子 " in row and "才" not in row]
+    for season in ("春季", "夏季", "秋季"):
+        cheap = [
+            row
+            for row in rows
+            if re.search(rf"；季节 [^；]*{season}", row)
+            and (price := re.search(r"；种子 杂货店 (\d+)金", row))
+            and int(price[1]) <= 60
+        ]
+        lines += [f"{season}：{re.sub(r'；季节 [^；]*', '', row)}" for row in cheap[:2]]
+    guide = _find_page(pages, "新手指南")
+    intro = dict(_load_sections(int(guide["pageid"]))).get(LEAD_HEADING, "") if guide else ""
+    if intro:
+        lines += ["", "【新手指南】", re.sub(r"\s+", " ", intro).strip()]
+    lines.append("提问的人手头没钱：先讲不用买东西的赚钱办法，再按季节推荐上面的作物。")
+    return "\n".join(lines)
+
+
+def _first_money_note(pages: list[dict]) -> tuple[str, list[dict]] | None:
+    """刚开局怎么弄到钱。「新手指南」整页大多在讲按键、地图和送礼，只取讲收入和第一次收获的几节。"""
+    guide = _find_page(pages, "新手指南")
+    if not guide:
+        return None
+    sections = dict(_load_sections(int(guide["pageid"])))
+    lines = ["【新手指南】"]
+    for heading in (LEAD_HEADING, "第一次收获", "提示"):
+        if sections.get(heading):
+            lines.append(f"{heading}：" + re.sub(r"\s+", " ", sections[heading]).strip())
+    used = [guide]
+    profit = _profit_note(understand_question("第一年春天种什么最赚钱"), pages)
+    if profit:
+        rows = [line for line in profit[0].splitlines() if "；种子 " in line and "才能" not in line][:3]
+        names = {row.split("；")[0] for row in rows}
+        lines += ["", "【春季作物每日收益】开局就能买到种子的，从高到低：", *rows]
+        used += [page for page in profit[1] if _title(page) in names | {"农作物"}]
+    lines.append("只讲怎么尽快弄到第一笔钱：先做什么，拿到钱再买什么种子，另外还能靠什么赚钱。")
+    return "\n".join(lines), used
 
 
 # 「牛奶」「鸡舍」说的不是动物。
@@ -1275,6 +1334,10 @@ _SAME_NAMES = (("骷髅钥匙", "头骨钥匙"), ("潜水艇", "潜艇"), ("蓝�
 _SHORT_NAME = re.compile(r"(?:^|[买养头只条个颗])(鸡|鸭|牛|猪)(?=$|要|得|多|怎|在|哪|几|有|能|每|吃)")
 
 
+# 「没钱咋整」问的是怎么赚钱。后面还接着别的事时不改，例如「没钱买背包怎么办」。
+_NO_MONEY = re.compile(r"(?:没有?|缺)钱了?[，,\s]*(?:该|要)?(?:怎么办|怎么弄|怎么搞|咋办|咋整|咋弄)?[？?。！!\s]*$")
+
+
 def _fix_villager_name(question: str) -> str:
     """村民名字写错一个字也认得，例如「阿比盖儿」。两个字的名字太短，容易认错，不处理。"""
     names = [name for names in _hub_groups("Villager").values() for name in names]
@@ -1293,6 +1356,7 @@ def _collect_notes(question: str) -> dict | None:
     for spoken, written in _SAME_NAMES:
         question = question.replace(spoken, written)
     question = _fix_villager_name(question)
+    question, broke = _NO_MONEY.subn("怎么赚钱", question)
     if re.search(r"第一天.*(?:做|干)", question):
         question = question.replace("第一天", "开局")  # 不是在问「一天」有多长
     plan = understand_question(question)
@@ -1344,6 +1408,10 @@ def _collect_notes(question: str) -> dict | None:
     exact = True
     # 每段要点对应的现成答案。每段都有时整题不用 AI，省额度，也不会写错。
     ready: list[str] = []
+    # 点名了作物、动物或钓鱼的，按各自的办法答。
+    starting = re.search(r"(?:开局|刚开始|新手|萌新).*(?:怎么|如何).*(?:赚|挣)钱", question)
+    other = plan.kinds or "种" in question or _NOT_PLANTING.search(question) or set(plan.subject_titles) - {"新手指南"}
+    first_money = _first_money_note(pages) if starting and not other else None
     listed = _list_note(question, plan.seasons, pages) or _people_note(question, pages)
     upgrade = _upgrade_note(question, pages)
     if listed or upgrade:
@@ -1351,11 +1419,16 @@ def _collect_notes(question: str) -> dict | None:
         blocks.append(note)
         used.append(page)
         ready.append(answer)
+    elif first_money:
+        blocks.append(first_money[0])
+        used.extend(first_money[1])
     elif profit:
-        blocks.append(profit[0])
-        used.extend(profit[1])
+        # 手头没钱的人，不能推荐最贵的种子
+        cheap = _cheap_crops(profit[0], pages) if broke and not plan.seasons else ""
+        blocks.append(cheap or profit[0])
+        used.extend(page for page in profit[1] if not cheap or _title(page) == "农作物" or f"：{_title(page)}；" in cheap)
         # 只问「怎么赚钱」时，种地是一条路，别的办法也要找。
-        exact = by_goods or "种" in question or bool(plan.kinds or plan.subject_titles)
+        exact = bool(cheap) or by_goods or "种" in question or bool(plan.kinds or plan.subject_titles)
     elif counting and plan.kinds[0] in ("作物", "鱼") and not (plan.seasons or plan.places):
         note, hub, answer = _count_note(plan.kinds[0], question)
         blocks.append(note)
