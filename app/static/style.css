@@ -25,7 +25,7 @@ body {
   color: var(--ink);
   /* 星空底色。农场图盖住它时，边缘仍是暗蓝。 */
   background-color: var(--night);
-  background-image: url("/static/page-bg.png?v=1");
+  background-image: url("/static/page-bg.webp?v=1");
   background-position: center;
   background-size: cover;
   background-repeat: no-repeat;
@@ -99,7 +99,7 @@ nav a {
     -1px 0 0 #f6e2b8,
     0 1px 0 #f6e2b8,
     0 -1px 0 #f6e2b8;
-  background: transparent url("/static/nav-sign.png?v=1") center / 100% 100% no-repeat;
+  background: transparent url("/static/nav-sign.webp?v=1") center / 100% 100% no-repeat;
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -1173,11 +1173,11 @@ body.landing .valley-day-near {
 }
 body.landing .valley-sky {
   z-index: 0;
-  background-image: url("/static/valley-sky.png?v=5");
+  background-image: url("/static/valley-sky.webp?v=1");
 }
 body.landing .valley-clouds {
   z-index: 1;
-  background-image: url("/static/valley-clouds.png?v=1");
+  background-image: url("/static/valley-clouds.webp?v=1");
 }
 body.landing .valley-moon {
   position: fixed;
@@ -1186,7 +1186,7 @@ body.landing .valley-moon {
   padding: 0;
   border: 0;
   background-color: transparent;
-  background-image: url("/static/valley-moon.png?v=1");
+  background-image: url("/static/valley-moon.webp?v=1");
   background-repeat: no-repeat;
   background-position: center;
   background-size: 100% 100%;
@@ -1194,10 +1194,10 @@ body.landing .valley-moon {
   cursor: pointer;
 }
 body.landing .valley-moon.is-face {
-  background-image: url("/static/valley-moon-face.png?v=5");
+  background-image: url("/static/valley-moon-face.webp?v=1");
 }
 body.landing .valley-moon.is-face.is-blink {
-  background-image: url("/static/valley-moon-blink.png?v=6");
+  background-image: url("/static/valley-moon-blink.webp?v=1");
 }
 body.landing .valley-moon:hover { filter: brightness(1.16); }
 body.landing .valley-moon:active { filter: brightness(1.32); }
@@ -1207,11 +1207,11 @@ body.landing .valley-moon:focus-visible {
 }
 body.landing .valley-far {
   z-index: 3;
-  background-image: url("/static/valley-far.png?v=1");
+  background-image: url("/static/valley-far.webp?v=1");
 }
 body.landing .valley-near {
   z-index: 4;
-  background-image: url("/static/valley-near.png?v=1");
+  background-image: url("/static/valley-near.webp?v=1");
 }
 body.landing .valley-near::after {
   content: "";
@@ -1249,7 +1249,7 @@ body.landing .valley-dawn {
 }
 body.landing .valley-day-far {
   z-index: 3;
-  background-image: url("/static/day-far.png?v=2");
+  background-image: url("/static/day-far.webp?v=1");
 }
 body.landing .valley-sun {
   position: fixed;
@@ -1268,7 +1268,7 @@ body.landing .valley-sun {
   image-rendering: pixelated;
 }
 body.landing .valley-sun.is-face {
-  background-image: url("/static/day-sun-face.png?v=3");
+  background-image: url("/static/day-sun-face.webp?v=1");
 }
 body.landing .valley-sun.is-face.is-blink {
   background-image: url("/static/day-sun-blink.png?v=3");
@@ -1281,11 +1281,11 @@ body.landing .valley-sun:focus-visible {
 }
 body.landing .valley-day-clouds {
   z-index: 1;
-  background-image: url("/static/day-clouds.png?v=1");
+  background-image: url("/static/day-clouds.webp?v=1");
 }
 body.landing .valley-day-near {
   z-index: 4;
-  background-image: url("/static/day-near.png?v=2");
+  background-image: url("/static/day-near.webp?v=1");
 }
 body.landing .valley-shade {
   position: fixed;

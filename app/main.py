@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -128,6 +129,7 @@ app.add_middleware(
     same_site="lax",
     https_only=site_setting("SITE_HTTPS") == "1",
 )
+mimetypes.add_type("image/webp", ".webp")  # Ubuntu 自带的 Python 不认识 webp
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
 
 

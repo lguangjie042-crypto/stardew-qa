@@ -52,7 +52,7 @@ body:not(.landing) .top > nav { align-self: center; margin: 0; width: auto; gap:
 body.notice-page .top { display: none; }
 
 /* 官方 Wiki 的样式会把条目页的背景换成黑色，这里换回农场 */
-html body:not(.landing) { background: var(--night) url("/static/page-bg.png?v=1") center / cover no-repeat fixed; }
+html body:not(.landing) { background: var(--night) url("/static/page-bg.webp?v=1") center / cover no-repeat fixed; }
 
 /* 正文和卡片 */
 main.wrap { max-width: calc(var(--page) + var(--gutter) * 2); margin: 20px auto 32px; padding: 0 var(--gutter); }
